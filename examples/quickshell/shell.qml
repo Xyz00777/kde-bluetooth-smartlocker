@@ -1,4 +1,4 @@
-// qmllint reports `unqualified` warnings here on purpose. The Repeater delegate is a real
+// Note: qmllint reports `unqualified` warnings here on purpose. The Repeater delegate is a real
 // component boundary that legitimately reads the outer `client` id, so declaring
 // `pragma ComponentBehavior: Bound` would cut the warnings to 21 but introduce an
 // incompatible-type error and break the delegate. Removing them properly requires passing

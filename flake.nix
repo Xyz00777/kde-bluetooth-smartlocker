@@ -29,7 +29,7 @@
       # minor-version ABI mismatch.
       mkPackage = pkgs: pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker";
-        version = "0.20.1";
+        version = "0.20.2";
         src = self;
         # dbus is needed by the test suite, which runs a private message bus so BlueZ
         # signals are actually routed rather than dropped by a peer-to-peer endpoint.
@@ -42,10 +42,12 @@
           # qmllint cannot auto-discover QML import paths (nixpkgs issue #31725),
           # so pass them explicitly with -I. The org.kde.smartlocker module is
           # provided by plasmoid/qml/org/kde/smartlocker, whose native plugin
-          # libsmartlockerqml.so only exists after the build, so qmllint cannot
-          # load the C++ type during lint. Hence "SmartLockerClient was not found"
-          # / "Unused import" diagnostics are unavoidable and must be tolerated.
-          # We still FAIL the build on genuine unresolved imports ("Failed to import").
+          # libsmartlockerqml.so has no .qmltypes typeinfo and is not loaded by
+          # qmllint. Hence "SmartLockerClient was not found", "Unused import",
+          # and (starting in Qt 6.12.1) "Failed to import org.kde.smartlocker"
+          # diagnostics are unavoidable and must be tolerated. We still FAIL the
+          # build on genuine unresolved imports ("Failed to import").
+          qmllint_status=0
           qmllint \
             -I "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml" \
             -I "${pkgs.kdePackages.kirigami.unwrapped}/lib/qt-6/qml" \
@@ -55,10 +57,10 @@
             plasmoid/contents/ui/main.qml \
             plasmoid/contents/ui/DevicePolicyRow.qml \
             plasmoid/contents/ui/ConfigOverview.qml \
-            examples/quickshell/shell.qml > qmllint.log 2>&1
-          qmllint_status=$?
+            examples/quickshell/shell.qml > qmllint.log 2>&1 || qmllint_status=$?
           grep -v "SmartLockerClient was not found" qmllint.log \
             | grep -v "Unused import" \
+            | grep -vE 'Failed to import org\.kde\.smartlocker([[:space:]][0-9.]+)?(\.[[:space:]]|:|$)' \
             > qmllint.filtered.log || true
           if [ "$qmllint_status" -ne 0 ] || grep -q "Failed to import" qmllint.filtered.log; then
             cat qmllint.filtered.log
@@ -81,7 +83,7 @@
           else throw "Missing ${file} from the flake source. Track the fixture for pure evaluation, or run local evaluation with --impure from the workspace root.";
       in pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker-plasma-qt6_11";
-        version = "0.20.1";
+        version = "0.20.2";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -164,7 +166,7 @@
 
       mkAppImage = system:
         let
-          appVersion = "0.20.1";
+          appVersion = "0.20.2";
           pkgs = import nixpkgs-qt612 { inherit system; };
           hostPkgs = import nixpkgs { inherit system; };
           daemon = (mkPackage pkgs).overrideAttrs (old: {

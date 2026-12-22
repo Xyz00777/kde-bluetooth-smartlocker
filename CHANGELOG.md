@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.2
+
+Fix Nix `checkPhase` QML linting with Qt 6.12.1+: filter the expected `Failed to import org.kde.smartlocker` diagnostic for the plugin-only native QML module (while still failing on genuine unresolved imports), and reword the top comment in `examples/quickshell/shell.qml` so `qmllint` does not parse it as an invalid lint directive.
+
 ## 0.20.1
 
 Fix an infinite recursion in the NixOS module when evaluating the generation marker: derive it from the NixOS label and a hash of the declarative module configuration instead of referencing `config.system.build.toplevel`.
