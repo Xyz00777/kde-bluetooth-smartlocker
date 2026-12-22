@@ -12,7 +12,7 @@ cp "$root/scripts/check-release-policy.sh" "$fixture/scripts/"
 cp "$root/scripts/check-version.sh" "$fixture/scripts/"
 cp "$root/CMakeLists.txt" "$fixture/"
 cp "$root/CHANGELOG.md" "$fixture/"
-sed -i 's/VERSION 0\.18\.0/VERSION 0.19.0/' "$fixture/CMakeLists.txt"
+sed -i -E 's/VERSION [0-9]+\.[0-9]+\.[0-9]+/VERSION 0.19.0/' "$fixture/CMakeLists.txt"
 cat > "$fixture/scripts/check-release-policy.sh" <<'MOCK_POLICY'
 #!/usr/bin/env bash
 set -euo pipefail
