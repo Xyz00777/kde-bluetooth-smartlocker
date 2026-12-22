@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(kde_bluetooth_smartlocker VERSION 0.20.2 LANGUAGES CXX)
+project(kde_bluetooth_smartlocker VERSION 0.20.3 LANGUAGES CXX)
 
 include(CTest)
 set(CMAKE_AUTOMOC ON)

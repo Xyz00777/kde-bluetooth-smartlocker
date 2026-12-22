@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.3
+
+Include `systemd` (`busctl`) and `python3` in `mkPackage`'s `nativeBuildInputs` in `flake.nix` so the isolated D-Bus CTest suites (`daemon-device-settings-api` and `daemon-config-api`) do not fail when building against a `nixpkgs` that does not propagate them.
+
 ## 0.20.2
 
 Fix Nix `checkPhase` QML linting with Qt 6.12.1+: filter the expected `Failed to import org.kde.smartlocker` diagnostic for the plugin-only native QML module (while still failing on genuine unresolved imports), and reword the top comment in `examples/quickshell/shell.qml` so `qmllint` does not parse it as an invalid lint directive.

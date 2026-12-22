@@ -29,11 +29,11 @@
       # minor-version ABI mismatch.
       mkPackage = pkgs: pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker";
-        version = "0.20.2";
+        version = "0.20.3";
         src = self;
-        # dbus is needed by the test suite, which runs a private message bus so BlueZ
-        # signals are actually routed rather than dropped by a peer-to-peer endpoint.
-        nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.dbus pkgs.kdePackages.kirigami.unwrapped pkgs.qt6.wrapQtAppsHook ];
+        # dbus, systemd (busctl), and python3 are needed by the test suite, which runs
+        # private message buses so BlueZ signals are routed rather than dropped.
+        nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.dbus pkgs.systemd pkgs.python3 pkgs.kdePackages.kirigami.unwrapped pkgs.qt6.wrapQtAppsHook ];
         buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtdeclarative pkgs.kdePackages.libplasma ];
         cmakeFlags = [ "-DBUILD_TESTING=ON" ];
         doCheck = true;
@@ -83,7 +83,7 @@
           else throw "Missing ${file} from the flake source. Track the fixture for pure evaluation, or run local evaluation with --impure from the workspace root.";
       in pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker-plasma-qt6_11";
-        version = "0.20.2";
+        version = "0.20.3";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -166,7 +166,7 @@
 
       mkAppImage = system:
         let
-          appVersion = "0.20.2";
+          appVersion = "0.20.3";
           pkgs = import nixpkgs-qt612 { inherit system; };
           hostPkgs = import nixpkgs { inherit system; };
           daemon = (mkPackage pkgs).overrideAttrs (old: {
