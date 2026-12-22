@@ -89,7 +89,7 @@ SmartLockerClient {
 
 ## Notes on device getters
 
-`deviceEnabled`, `deviceBleEnabled`, `deviceConnectionEnabled`, both RSSI threshold getters, the BLE and connection RSSI availability/value getters, and `deviceName` read an in-memory cache and never
+`deviceEnabled`, `deviceBleEnabled`, `deviceConnectionEnabled`, both RSSI threshold getters, `deviceRssiHysteresis`, `deviceRssiSamples`, `deviceDeclarative`, the BLE and connection RSSI availability/value getters, and `deviceName` read an in-memory cache and never
 perform blocking D-Bus calls, so they are safe to call from a property binding. The cache is
 filled asynchronously by `refresh()`, which also emits `settingsChanged`; re-read the getters
 from a handler on `settingsChanged` if you need to react to daemon-side changes such as live

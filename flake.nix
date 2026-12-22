@@ -29,7 +29,7 @@
       # minor-version ABI mismatch.
       mkPackage = pkgs: pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker";
-        version = "0.19.0";
+        version = "0.20.0";
         src = self;
         # dbus is needed by the test suite, which runs a private message bus so BlueZ
         # signals are actually routed rather than dropped by a peer-to-peer endpoint.
@@ -54,6 +54,7 @@
             -I plasmoid/qml \
             plasmoid/contents/ui/main.qml \
             plasmoid/contents/ui/DevicePolicyRow.qml \
+            plasmoid/contents/ui/ConfigOverview.qml \
             examples/quickshell/shell.qml > qmllint.log 2>&1
           qmllint_status=$?
           grep -v "SmartLockerClient was not found" qmllint.log \
@@ -80,7 +81,7 @@
           else throw "Missing ${file} from the flake source. Track the fixture for pure evaluation, or run local evaluation with --impure from the workspace root.";
       in pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker-plasma-qt6_11";
-        version = "0.19.0";
+        version = "0.20.0";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -163,7 +164,7 @@
 
       mkAppImage = system:
         let
-          appVersion = "0.19.0";
+          appVersion = "0.20.0";
           pkgs = import nixpkgs-qt612 { inherit system; };
           hostPkgs = import nixpkgs { inherit system; };
           daemon = (mkPackage pkgs).overrideAttrs (old: {
@@ -270,19 +271,37 @@
       nixosModules.default = { config, lib, pkgs, utils, ... }:
         let
           cfg = config.services.kdeBluetoothSmartlocker;
-          # Restrict device specs to what the daemon actually accepts so that nothing
-          # can terminate the argument or smuggle whitespace past the ExecStart list.
           validDeviceSpec = spec:
             builtins.match "([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12}|/org/bluez/hci[0-9]+/dev_[0-9A-Fa-f]{2}(_[0-9A-Fa-f]{2}){5}"
               spec != null;
+          policy = { mode = cfg.policyMode; minimumPresent = cfg.minimumPresent; }
+            // lib.optionalAttrs (cfg.policyGroups != { }) { groups = cfg.policyGroups; }
+            // lib.optionalAttrs (cfg.policyExpression != null) { expression = cfg.policyExpression; };
+          systemConfig = {
+            strict = cfg.strict;
+            awaySeconds = cfg.awaySeconds;
+            snoozeSeconds = cfg.snoozeSeconds;
+            resumeGraceSeconds = cfg.resumeGraceSeconds;
+            policy = policy;
+            notifications = {
+              enabled = cfg.prelockNotify;
+              leadSeconds = cfg.prelockLeadSeconds;
+              snoozeAction = cfg.prelockSnoozeAction;
+            };
+            startup.mode = cfg.startupMode;
+            adapter = cfg.adapter;
+            logLevel = cfg.logLevel;
+            lockWhenBluetoothOff = cfg.lockWhenBluetoothOff;
+            devices = cfg.devices;
+            deviceSettings = cfg.deviceOverrides;
+          };
         in {
           options.services.kdeBluetoothSmartlocker = {
             enable = lib.mkEnableOption "the KDE Bluetooth SmartLocker user service";
             package = lib.mkOption {
               type = lib.types.package;
-              # Build against the consuming system's nixpkgs so the native QML
-              # plugin matches the user's Plasma/Qt minor version.
               default = mkPackage pkgs;
+              description = "Package built against the consuming system's nixpkgs so the native QML plugin matches the user's Plasma/Qt minor version.";
             };
             installDmsPlugin = lib.mkOption {
               type = lib.types.bool;
@@ -298,7 +317,7 @@
             };
             devices = lib.mkOption {
               type = lib.types.listOf lib.types.str;
-              default = [];
+              default = [ ];
               description = "Bluetooth device addresses (or legacy BlueZ object paths) watched by the service.";
             };
             awaySeconds = lib.mkOption {
@@ -319,35 +338,95 @@
             minimumPresent = lib.mkOption {
               type = lib.types.ints.positive;
               default = 1;
-              description = "Number of configured devices that must be present.";
+              description = "Number of configured devices that must be present for the simple policy.";
             };
             rssiThreshold = lib.mkOption {
               type = lib.types.ints.between (-100) 0;
               default = -70;
-              description = "Per-device RSSI threshold in dBm.";
+              description = "Default per-device RSSI threshold in dBm.";
             };
             rssiHysteresis = lib.mkOption {
               type = lib.types.ints.positive;
               default = 5;
-              description = "RSSI hysteresis in dB.";
+              description = "Default per-device RSSI hysteresis in dB.";
             };
             rssiSamples = lib.mkOption {
               type = lib.types.ints.positive;
               default = 3;
-              description = "RSSI averaging window size.";
+              description = "Default per-device RSSI averaging window size.";
             };
             prelockNotify = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Send an informational notification when the away countdown starts.";
+              description = "Send a notification when the pre-lock lead time is reached.";
+            };
+            strict = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Make system/NixOS fields authoritative and block user overrides for fields set here.";
+            };
+            policyMode = lib.mkOption {
+              type = lib.types.enum [ "simple" "advanced" ];
+              default = "simple";
+              description = "Presence policy mode: simple N-of-M threshold or advanced named-group boolean expression.";
+            };
+            policyExpression = lib.mkOption {
+              type = lib.types.nullOr lib.types.anything;
+              default = null;
+              description = "Advanced policy expression JSON value: device, group, and/or nodes.";
+            };
+            policyGroups = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+              default = { };
+              description = "Named device groups for the advanced policy mode.";
+            };
+            prelockLeadSeconds = lib.mkOption {
+              type = lib.types.ints.unsigned;
+              default = 0;
+              description = "Pre-lock notification lead time before locking; 0 notifies when the away countdown starts.";
+            };
+            prelockSnoozeAction = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Include an actionable Snooze button in pre-lock notifications (information-only by default).";
+            };
+            startupMode = lib.mkOption {
+              type = lib.types.enum [ "wait" "immediate" ];
+              default = "wait";
+              description = "Startup policy: wait for the first observation or begin the absence countdown immediately.";
+            };
+            adapter = lib.mkOption {
+              type = lib.types.str;
+              default = "";
+              description = "Bluetooth adapter identifier such as hci0, or empty for automatic selection.";
+            };
+            logLevel = lib.mkOption {
+              type = lib.types.enum [ "debug" "info" "warning" "critical" ];
+              default = "warning";
+              description = "Structured logging verbosity.";
+            };
+            lockWhenBluetoothOff = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Treat an unavailable Bluetooth adapter as absence even during startup (fail-secure opt-in).";
+            };
+            deviceOverrides = lib.mkOption {
+              type = lib.types.attrsOf lib.types.anything;
+              default = { };
+              description = "Per-device declarative settings keyed by Bluetooth address: enabled, bleEnabled, connectionEnabled, rssiThreshold, connectionRssiThreshold, rssiHysteresis, rssiSamples.";
             };
           };
           config = lib.mkIf cfg.enable {
             environment.systemPackages = [ cfg.package ];
-            environment.etc = lib.mkIf cfg.installDmsPlugin {
-              "xdg/quickshell/dms-plugins/bluetoothSmartLocker".source =
-                "${cfg.package}/share/kde-bluetooth-smartlocker/dms-plugin";
-            };
+            environment.etc =
+              {
+                "kde-bluetooth-smartlocker/config.json".text = builtins.toJSON systemConfig;
+                "kde-bluetooth-smartlocker/generation".text = toString config.system.build.toplevel;
+              }
+              // lib.optionalAttrs cfg.installDmsPlugin {
+                "xdg/quickshell/dms-plugins/bluetoothSmartLocker".source =
+                  "${cfg.package}/share/kde-bluetooth-smartlocker/dms-plugin";
+              };
             assertions = [
               {
                 assertion = builtins.all validDeviceSpec cfg.devices;
@@ -361,31 +440,17 @@
                 StartLimitIntervalSec = "10min";
                 StartLimitBurst = 10;
               };
-              # serviceConfig renders each LIST element as its own ExecStart= line, and a
-              # Type=simple unit allows only one, so this must stay a single escaped string.
-              serviceConfig.ExecStart = utils.escapeSystemdExecArgs (
-                [
-                  "${cfg.package}/bin/kde-bluetooth-smartlocker"
-                  "--lock-command"
-                  "${pkgs.systemd}/bin/loginctl"
-                  "--away-seconds"
-                  (toString cfg.awaySeconds)
-                  "--snooze-seconds"
-                  (toString cfg.snoozeSeconds)
-                  "--resume-grace-seconds"
-                  (toString cfg.resumeGraceSeconds)
-                  "--minimum-present"
-                  (toString cfg.minimumPresent)
-                  "--rssi-threshold"
-                  (toString cfg.rssiThreshold)
-                  "--rssi-hysteresis"
-                  (toString cfg.rssiHysteresis)
-                  "--rssi-samples"
-                  (toString cfg.rssiSamples)
-                ]
-                ++ lib.optional cfg.prelockNotify "--prelock-notify"
-                ++ lib.concatMap (device: [ "--device" device ]) cfg.devices
-              );
+              serviceConfig.ExecStart = utils.escapeSystemdExecArgs [
+                "${cfg.package}/bin/kde-bluetooth-smartlocker"
+                "--lock-command"
+                "${pkgs.systemd}/bin/loginctl"
+                "--rssi-threshold"
+                (toString cfg.rssiThreshold)
+                "--rssi-hysteresis"
+                (toString cfg.rssiHysteresis)
+                "--rssi-samples"
+                (toString cfg.rssiSamples)
+              ];
               serviceConfig.Restart = "on-failure";
               serviceConfig.RestartSec = "2";
               serviceConfig.NoNewPrivileges = true;

@@ -95,9 +95,9 @@ PluginComponent {
     function descriptionFor(state) {
         switch (state) {
         case "monitoring":
-            return "Watching " + deviceCount + (deviceCount === 1 ? " device." : " devices.") + " Locks after all leave.";
+            return "The presence policy is satisfied.";
         case "away":
-            return "All watched devices are away. Locking after the away delay.";
+            return "The presence policy isn’t satisfied. The lock countdown is running.";
         case "snoozed":
             return "Monitoring paused. It resumes automatically.";
         case "locked":

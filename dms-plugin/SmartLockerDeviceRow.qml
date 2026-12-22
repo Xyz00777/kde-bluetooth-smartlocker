@@ -12,6 +12,7 @@ StyledRect {
     required property string address
     required property var bridge
     property bool showThreshold: true
+    property bool tuningExpanded: false
 
     property bool deviceChecked: false
     property bool devicePending: false
@@ -26,9 +27,22 @@ StyledRect {
     property int lastCommittedThreshold: -70
     property int connectionThresholdValue: -70
     property int lastCommittedConnectionThreshold: -70
+    property int hysteresisValue: 5
+    property int lastCommittedHysteresis: 5
+    property int samplesValue: 3
+    property int lastCommittedSamples: 3
     property bool ready: false
 
     property string displayName: "Unknown device"
+
+    readonly property string rssiModeText: {
+        if (!root.deviceChecked) return "Device disabled";
+        if (root.bleEnabled && root.bleSignalAvailable) return "RSSI-dominant: fresh BLE signal available";
+        if (root.bleEnabled && root.connectionEnabled) return "RSSI unavailable: falling back to connection scanning";
+        if (root.connectionEnabled) return "Connection scanning only (no BLE RSSI)";
+        if (root.bleEnabled) return "BLE scanning only: no fresh signal yet";
+        return "No presence source enabled";
+    }
 
     width: parent ? parent.width : 0
     implicitHeight: content.implicitHeight + Theme.spacingM * 2
@@ -68,6 +82,18 @@ StyledRect {
         root.lastCommittedConnectionThreshold = connectionValue;
         if (connectionThresholdSlider.value !== connectionValue)
             connectionThresholdSlider.value = connectionValue;
+
+        const hysteresis = root.bridge.deviceRssiHysteresis(root.address);
+        root.hysteresisValue = hysteresis;
+        root.lastCommittedHysteresis = hysteresis;
+        if (hysteresisSlider.value !== hysteresis)
+            hysteresisSlider.value = hysteresis;
+
+        const samples = root.bridge.deviceRssiSamples(root.address);
+        root.samplesValue = samples;
+        root.lastCommittedSamples = samples;
+        if (samplesSlider.value !== samples)
+            samplesSlider.value = samples;
     }
 
     function syncScanModes() {
@@ -100,6 +126,20 @@ StyledRect {
             return;
         root.lastCommittedConnectionThreshold = value;
         root.bridge.setDeviceConnectionRssiThreshold(root.address, value);
+    }
+
+    function commitHysteresis(value) {
+        if (value === root.lastCommittedHysteresis)
+            return;
+        root.lastCommittedHysteresis = value;
+        root.bridge.setDeviceRssiHysteresis(root.address, value);
+    }
+
+    function commitSamples(value) {
+        if (value === root.lastCommittedSamples)
+            return;
+        root.lastCommittedSamples = value;
+        root.bridge.setDeviceRssiSamples(root.address, value);
     }
 
     Component.onCompleted: {
@@ -137,6 +177,20 @@ StyledRect {
         interval: 400
         repeat: false
         onTriggered: root.commitConnectionThreshold(root.connectionThresholdValue)
+    }
+
+    Timer {
+        id: hysteresisCommitTimer
+        interval: 400
+        repeat: false
+        onTriggered: root.commitHysteresis(root.hysteresisValue)
+    }
+
+    Timer {
+        id: samplesCommitTimer
+        interval: 400
+        repeat: false
+        onTriggered: root.commitSamples(root.samplesValue)
     }
 
     Timer {
@@ -263,6 +317,15 @@ StyledRect {
                 }
             }
 
+            StyledText {
+                width: parent.width
+                visible: root.showThreshold
+                text: root.rssiModeText
+                font.pixelSize: Theme.fontSizeSmall
+                color: root.bleEnabled && root.bleSignalAvailable ? Theme.success : Theme.surfaceVariantText
+                wrapMode: Text.WordWrap
+            }
+
             Column {
                 width: parent.width
                 spacing: Theme.spacingXXS
@@ -364,7 +427,7 @@ StyledRect {
                     spacing: Theme.spacingS
 
                     StyledText {
-                        text: "Connection strength"
+                         text: "Connection"
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceVariantText
                     }
@@ -374,7 +437,7 @@ StyledRect {
                     }
 
                     StyledText {
-                        text: root.connectionSignalAvailable ? "RSSI " + root.connectionSignalDbm + " dBm" : "No recent connection RSSI"
+                         text: root.connectionSignalAvailable ? root.connectionSignalDbm + " dBm" : "No signal"
                         font.pixelSize: Theme.fontSizeSmall
                         font.weight: Font.Medium
                         color: !root.connectionSignalAvailable ? Theme.surfaceVariantText
@@ -440,6 +503,93 @@ StyledRect {
                             }
                         }
                     }
+                }
+
+                DankButton {
+                    text: root.tuningExpanded ? "Hide signal tuning" : "Signal tuning"
+                    iconName: root.tuningExpanded ? "expand_less" : "expand_more"
+                    Accessible.name: text + " for " + root.displayName
+                    onClicked: root.tuningExpanded = !root.tuningExpanded
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacingXXS
+                    visible: root.tuningExpanded
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    StyledText {
+                        text: "Hysteresis"
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledText {
+                        text: root.hysteresisValue + " dB"
+                        font.pixelSize: Theme.fontSizeSmall
+                        font.weight: Font.Medium
+                        color: Theme.primary
+                    }
+                }
+
+                DankSlider {
+                    id: hysteresisSlider
+                    width: parent.width
+                    minimum: 1
+                    maximum: 30
+                    step: 1
+                    unit: " dB"
+                    value: root.hysteresisValue
+                    enabled: root.bridge.available && root.deviceChecked
+                    wheelEnabled: false
+                    onSliderValueChanged: newValue => {
+                        root.hysteresisValue = newValue;
+                        hysteresisCommitTimer.restart();
+                    }
+                    Accessible.name: "RSSI hysteresis for " + root.displayName
+                }
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    StyledText {
+                        text: "Averaging samples"
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledText {
+                        text: String(root.samplesValue)
+                        font.pixelSize: Theme.fontSizeSmall
+                        font.weight: Font.Medium
+                        color: Theme.primary
+                    }
+                }
+
+                DankSlider {
+                    id: samplesSlider
+                    width: parent.width
+                    minimum: 1
+                    maximum: 20
+                    step: 1
+                    unit: ""
+                    value: root.samplesValue
+                    enabled: root.bridge.available && root.deviceChecked
+                    wheelEnabled: false
+                    onSliderValueChanged: newValue => {
+                        root.samplesValue = newValue;
+                        samplesCommitTimer.restart();
+                    }
+                    Accessible.name: "RSSI averaging samples for " + root.displayName
+                }
                 }
             }
         }

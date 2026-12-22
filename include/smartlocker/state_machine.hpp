@@ -44,6 +44,40 @@ struct DeviceSignal {
     bool connected;
 };
 
+// Advanced multi-device policy expressions (owner decision Q26): named device
+// groups combined with nested AND/OR expressions. A group is satisfied when any
+// of its member devices is present. No separate required/optional roles exist.
+struct PolicyExpression {
+    enum class Kind {
+        Device,
+        Group,
+        And,
+        Or,
+    };
+
+    Kind kind{Kind::Device};
+    std::string name;
+    std::vector<PolicyExpression> children;
+
+    static PolicyExpression device(std::string deviceId) {
+        return PolicyExpression{Kind::Device, std::move(deviceId), {}};
+    }
+    static PolicyExpression group(std::string groupName) {
+        return PolicyExpression{Kind::Group, std::move(groupName), {}};
+    }
+    static PolicyExpression allOf(std::vector<PolicyExpression> nodes) {
+        return PolicyExpression{Kind::And, {}, std::move(nodes)};
+    }
+    static PolicyExpression anyOf(std::vector<PolicyExpression> nodes) {
+        return PolicyExpression{Kind::Or, {}, std::move(nodes)};
+    }
+};
+
+enum class StartupMode {
+    WaitForObservation,
+    Immediate,
+};
+
 struct DeviceConfiguration {
     DeviceId id;
     std::optional<int> rssiThresholdDbm;
@@ -62,12 +96,22 @@ struct StateMachineConfiguration {
     std::size_t minimumPresentDevices;
     std::vector<DeviceConfiguration> devices;
     bool enabled{true};
-    // An unpowered adapter carries no presence information, so by default the machine stops
-    // instead of counting absence: with the radio off there is nothing to observe, and locking
-    // on that evidence would lock a user who merely switched Bluetooth off at their desk.
-    // Opt in to the fail-secure behaviour (lock once the away duration elapses anyway) with
-    // --lock-when-bluetooth-off.
+    // Startup behaviour (owner decision Q14). The safe default waits until the device
+    // policy has been observed once before absence-locking begins. Immediate mode begins
+    // the away countdown as soon as Bluetooth is available, even without a first reading.
+    // Startup/controller failure still waits and retries without locking (Q22).
+    bool requireInitialObservation{true};
+
+    // Owner decision Q22-RUNTIME: after a previously healthy observation, an unavailable
+    // adapter reports the error and uses the normal configured away duration before locking.
+    // This opt-in additionally treats an unavailable adapter as absence during startup
+    // (fail-secure mode; off by default so startup failures never lock).
     bool lockWhenBluetoothUnavailable{false};
+
+    // Owner decision Q26: when set, presence uses this named-group boolean expression
+    // instead of the flat N-of-M threshold. Validated against the configured devices.
+    std::optional<PolicyExpression> policyExpression{};
+    std::map<std::string, std::vector<DeviceId>> policyGroups{};
 };
 
 class StateMachine {
@@ -81,6 +125,17 @@ public:
     void setDeviceConnectionRssiThreshold(const DeviceId& id, int thresholdDbm, TimePoint now);
     void setDeviceBleEnabled(const DeviceId& id, bool enabled, TimePoint now);
     void setDeviceConnectionEnabled(const DeviceId& id, bool enabled, TimePoint now);
+    void setDeviceRssiHysteresis(const DeviceId& id, int hysteresisDb, TimePoint now);
+    void setDeviceRssiSamples(const DeviceId& id, std::size_t sampleCount, TimePoint now);
+    void setAwayDuration(std::chrono::seconds duration, TimePoint now);
+    void setSnoozeDurationCap(std::chrono::seconds duration, TimePoint now);
+    void setPostResumeGrace(std::chrono::seconds duration, TimePoint now);
+    void setMinimumPresentDevices(std::size_t minimum, TimePoint now);
+    void setRequireInitialObservation(bool require, TimePoint now);
+    void setLockWhenBluetoothUnavailable(bool enabled, TimePoint now);
+    // Passing std::nullopt returns to the simple N-of-M policy.
+    void setAdvancedPolicy(std::optional<PolicyExpression> expression,
+                           std::map<std::string, std::vector<DeviceId>> groups, TimePoint now);
     void addDevice(DeviceConfiguration configuration, TimePoint now);
     void removeDevice(const DeviceId& id, TimePoint now);
     void snooze(std::chrono::seconds duration, TimePoint now);
@@ -93,9 +148,19 @@ public:
     [[nodiscard]] std::chrono::seconds snoozeDurationCap() const;
     [[nodiscard]] std::chrono::seconds postResumeGrace() const;
     [[nodiscard]] std::size_t minimumPresentDevices() const;
+    [[nodiscard]] bool requireInitialObservation() const;
+    [[nodiscard]] bool lockWhenBluetoothUnavailable() const;
+    [[nodiscard]] bool usesAdvancedPolicy() const;
+    [[nodiscard]] const std::optional<PolicyExpression>& policyExpression() const;
+    [[nodiscard]] const std::map<std::string, std::vector<DeviceId>>& policyGroups() const;
+    [[nodiscard]] bool policySatisfied(TimePoint now) const;
+    [[nodiscard]] std::optional<std::chrono::seconds> awayRemaining(TimePoint now) const;
+    [[nodiscard]] bool awayCountdownActive() const;
     [[nodiscard]] bool deviceEnabled(const DeviceId& id) const;
     [[nodiscard]] int deviceRssiThreshold(const DeviceId& id) const;
     [[nodiscard]] int deviceConnectionRssiThreshold(const DeviceId& id) const;
+    [[nodiscard]] int deviceRssiHysteresis(const DeviceId& id) const;
+    [[nodiscard]] std::size_t deviceRssiSamples(const DeviceId& id) const;
     [[nodiscard]] std::optional<DeviceSignal> deviceLastSignal(const DeviceId& id, TimePoint now) const;
     [[nodiscard]] std::optional<int> deviceLastBleRssiDbm(const DeviceId& id, TimePoint now) const;
     [[nodiscard]] std::optional<int> deviceLastConnectionRssiDbm(const DeviceId& id, TimePoint now) const;
@@ -117,6 +182,9 @@ private:
     [[nodiscard]] bool isPresent(const DeviceConfiguration& configuration, const DeviceRuntime& runtime, TimePoint now) const;
     void updateRssiPresence(const DeviceConfiguration& configuration, DeviceRuntime& runtime);
     [[nodiscard]] std::size_t presentDeviceCount(TimePoint now) const;
+    [[nodiscard]] bool evaluateExpression(const PolicyExpression& expression, TimePoint now) const;
+    void validateAdvancedPolicy(const std::optional<PolicyExpression>& expression,
+                                const std::map<std::string, std::vector<DeviceId>>& groups) const;
     void updateState(TimePoint now);
 
     StateMachineConfiguration configuration_;

@@ -15,6 +15,7 @@ PopoutComponent {
     property string stateDescription: "Waiting for the first Bluetooth reading."
     property string stateIcon: "bluetooth"
     property bool showThresholds: true
+    property bool showConfig: false
 
     property bool monitoringChecked: false
     property bool monitoringPending: false
@@ -86,7 +87,7 @@ PopoutComponent {
             StyledRect {
                 id: errorBanner
                 width: parent.width
-                visible: (root.bridge.lastError || "").length > 0
+                visible: !root.showConfig && (root.bridge.lastError || "").length > 0
                 implicitHeight: errorRow.implicitHeight + Theme.spacingM * 2
                 height: implicitHeight
                 radius: Theme.cornerRadius
@@ -127,6 +128,12 @@ PopoutComponent {
                     }
                 }
             }
+
+            Column {
+                id: statusColumn
+                visible: !root.showConfig
+                width: parent.width
+                spacing: Theme.spacingS
 
             StyledRect {
                 width: parent.width
@@ -223,7 +230,7 @@ PopoutComponent {
                         id: monitoringToggle
                         width: parent.width
                         text: "Monitoring"
-                        description: "Lock the session when every watched device is away"
+                        description: "Lock when the presence policy is not satisfied"
                         checked: root.monitoringChecked
                         enabled: root.bridge.available
                         onToggled: isChecked => {
@@ -234,7 +241,7 @@ PopoutComponent {
                             monitoringPendingTimer.restart();
                         }
                         Accessible.name: "Toggle Bluetooth presence monitoring"
-                        Accessible.description: "When enabled, the session locks after every watched device has been away for the configured delay"
+                        Accessible.description: "When enabled, the session locks after the configured delay if the presence policy remains unsatisfied"
                     }
 
                     DankButton {
@@ -350,13 +357,36 @@ PopoutComponent {
                 }
             }
 
-            StyledText {
+            DankButton {
                 width: parent.width
-                text: "Away delay and minimum present devices are configured on the daemon; per-device scan modes and both signal thresholds are controlled above."
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.surfaceVariantText
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
+                iconName: "settings"
+                text: "Configuration"
+                enabled: root.bridge.available
+                Accessible.name: "Open configuration overview"
+                onClicked: {
+                    settingsViewport.contentY = 0;
+                    root.bridge.refresh();
+                    root.showConfig = true;
+                }
+            }
+            }
+
+            DankFlickable {
+                id: settingsViewport
+                visible: root.showConfig
+                width: parent.width
+                height: root.showConfig ? Math.min(contentHeight, 360) : 0
+                contentWidth: width
+                contentHeight: settingsView.implicitHeight
+                clip: true
+
+                SmartLockerConfig {
+                    id: settingsView
+                    width: settingsViewport.width
+                    height: implicitHeight
+                    bridge: root.bridge
+                    onBackRequested: root.showConfig = false
+                }
             }
         }
     }

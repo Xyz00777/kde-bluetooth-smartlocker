@@ -22,7 +22,16 @@ _kde_bluetooth_smartlocker() {
         '--rssi-threshold=[Per-device RSSI threshold in dBm]:dBm:'
         '--rssi-hysteresis=[RSSI hysteresis in dB]:dB:'
         '--rssi-samples=[RSSI averaging window size]:count:'
-        '--prelock-notify[Notify when the away countdown starts]'
+        '--prelock-notify[Notify when the pre-lock lead time is reached]'
+        '--prelock-lead-seconds=[Pre-lock notification lead time]:seconds:'
+        '--prelock-snooze-action[Include a Snooze action in the pre-lock notification]'
+        '--startup-mode=[Startup policy]:mode:(wait immediate)'
+        '--adapter=[Bluetooth adapter identifier or auto]:adapter:'
+        '--log-level=[Structured logging verbosity]:level:(debug info warning critical)'
+        '--system-config=[System/default JSON configuration file]:path:_files'
+        '--user-config=[User JSON configuration layer]:path:_files'
+        '--nixos-marker=[NixOS generation marker]:path:_files'
+        '--lock-when-bluetooth-off[Allow adapter unavailability to count toward locking]'
         '--lock-command=[Command used to lock the session]:command:_command_names -e'
     )
 

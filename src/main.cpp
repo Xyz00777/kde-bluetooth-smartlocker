@@ -2,10 +2,19 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusError>
+#include <QDebug>
+#include <QDir>
+#include <QSet>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLoggingCategory>
+#include <QRegularExpression>
+#include <QStandardPaths>
 
 #include <iostream>
+#include <optional>
 
+#include "smartlocker/config.hpp"
 #include "smartlocker/daemon.hpp"
 #include "smartlocker/device_spec.hpp"
 
@@ -14,7 +23,7 @@ Q_LOGGING_CATEGORY(smartLockerMainLog, "org.kde.smartlocker.main")
 int main(int argc, char* argv[]) {
     QCoreApplication application{argc, argv};
     application.setApplicationName("kde-bluetooth-smartlocker");
-    application.setApplicationVersion("0.19.0");
+    application.setApplicationVersion("0.20.0");
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Lock-only Bluetooth presence daemon for desktop environments");
@@ -24,13 +33,21 @@ int main(int argc, char* argv[]) {
     parser.addOption({"away-seconds", "Absence duration before locking.", "seconds", "30"});
     parser.addOption({"snooze-seconds", "Maximum snooze duration.", "seconds", "30"});
     parser.addOption({"resume-grace-seconds", "Post-resume lock grace duration.", "seconds", "30"});
-    parser.addOption({"minimum-present", "Required present devices for the policy.", "count", "1"});
-    parser.addOption({"rssi-threshold", "Per-device RSSI threshold in dBm.", "dBm", "-70"});
-    parser.addOption({"rssi-hysteresis", "RSSI hysteresis in dB.", "dB", "5"});
-    parser.addOption({"rssi-samples", "RSSI averaging window size.", "count", "3"});
-    parser.addOption({"prelock-notify", "Notify when the away countdown starts."});
+    parser.addOption({"minimum-present", "Required present devices for the simple policy.", "count", "1"});
+    parser.addOption({"rssi-threshold", "Default per-device RSSI threshold in dBm.", "dBm", "-70"});
+    parser.addOption({"rssi-hysteresis", "Default per-device RSSI hysteresis in dB.", "dB", "5"});
+    parser.addOption({"rssi-samples", "Default per-device RSSI averaging window size.", "count", "3"});
+    parser.addOption({"prelock-notify", "Notify when the pre-lock lead time is reached."});
+    parser.addOption({"prelock-lead-seconds", "Pre-lock notification lead time before locking; 0 notifies when the away countdown starts.", "seconds", "0"});
+    parser.addOption({"prelock-snooze-action", "Include a Snooze action in the pre-lock notification (information-only by default)."});
+    parser.addOption({"startup-mode", "Startup policy: wait for the first observation or immediate absence countdown.", "mode", "wait"});
+    parser.addOption({"adapter", "Bluetooth adapter identifier (for example hci0), or auto.", "adapter", "auto"});
+    parser.addOption({"log-level", "Structured logging verbosity: debug, info, warning, or critical.", "level", "warning"});
+    parser.addOption({"system-config", "System/default JSON configuration file.", "path", "/etc/kde-bluetooth-smartlocker/config.json"});
+    parser.addOption({"user-config", "User JSON configuration layer written by the daemon's validated API.", "path", "~/.config/kde-bluetooth-smartlocker/config.json"});
+    parser.addOption({"nixos-marker", "NixOS generation marker; changing it clears runtime overrides.", "path", "/etc/kde-bluetooth-smartlocker/generation"});
     parser.addOption({"lock-command", "Command used to lock the session.", "command", "loginctl"});
-    parser.addOption({"lock-when-bluetooth-off", "Lock once the away duration elapses even when the Bluetooth adapter is unavailable."});
+    parser.addOption({"lock-when-bluetooth-off", "Allow Bluetooth adapter unavailability to count toward locking (fail-secure startup opt-in)."});
     parser.process(application);
 
     const auto positive = [&parser](const QString& name) -> std::optional<int> {
@@ -43,8 +60,6 @@ int main(int argc, char* argv[]) {
         const int value = parser.value(name).toInt(&valid);
         return valid && value >= 0 ? std::optional{value} : std::nullopt;
     };
-    // Usage and startup errors must reach the terminal unconditionally, so they bypass the
-    // optional Qt logging pipeline and go straight to stderr.
     const auto fail = [](const QString& message) {
         std::cerr << message.toStdString() << '\n';
     };
@@ -73,15 +88,17 @@ int main(int argc, char* argv[]) {
         return true;
     };
     if (!requireNonNegative({"away-seconds", "resume-grace-seconds"})
+        || !requireNonNegative({"prelock-lead-seconds"})
         || !requirePositive({"snooze-seconds", "minimum-present", "rssi-hysteresis", "rssi-samples"})) {
         return 2;
     }
-    const auto awaySeconds = nonNegative("away-seconds");
-    const auto snoozeSeconds = positive("snooze-seconds");
-    const auto resumeGraceSeconds = nonNegative("resume-grace-seconds");
-    const auto minimumPresent = positive("minimum-present");
-    const auto rssiHysteresis = positive("rssi-hysteresis");
-    const auto rssiSamples = positive("rssi-samples");
+    const int awaySeconds = *nonNegative("away-seconds");
+    const int snoozeSeconds = *positive("snooze-seconds");
+    const int resumeGraceSeconds = *nonNegative("resume-grace-seconds");
+    const int minimumPresent = *positive("minimum-present");
+    const int rssiHysteresis = *positive("rssi-hysteresis");
+    const int rssiSamples = *positive("rssi-samples");
+    const int prelockLeadSeconds = *nonNegative("prelock-lead-seconds");
     bool rssiValid = false;
     const int rssiThreshold = parser.value("rssi-threshold").toInt(&rssiValid);
     if (!rssiValid) {
@@ -92,10 +109,27 @@ int main(int argc, char* argv[]) {
         fail(QStringLiteral("--rssi-threshold must be within -100..0 dBm; got %1").arg(rssiThreshold));
         return 2;
     }
+    const QString startupMode = parser.value("startup-mode");
+    if (startupMode != QStringLiteral("wait") && startupMode != QStringLiteral("immediate")) {
+        fail(QStringLiteral("--startup-mode must be wait or immediate; got %1").arg(startupMode));
+        return 2;
+    }
+    const QString logLevel = parser.value("log-level");
+    if (logLevel != QStringLiteral("debug") && logLevel != QStringLiteral("info") && logLevel != QStringLiteral("warning")
+        && logLevel != QStringLiteral("critical")) {
+        fail(QStringLiteral("--log-level must be debug, info, warning, or critical; got %1").arg(logLevel));
+        return 2;
+    }
+    const QString adapterValue = parser.value("adapter");
+    if (!adapterValue.isEmpty() && adapterValue != QStringLiteral("auto")
+        && !QRegularExpression(QStringLiteral("^hci[0-9]+$")).match(adapterValue).hasMatch()) {
+        fail(QStringLiteral("--adapter must be auto or an identifier such as hci0; got %1").arg(adapterValue));
+        return 2;
+    }
 
     QStringList specs = parser.values("device");
     specs.append(qEnvironmentVariable("SMARTLOCKER_DEVICES").split(';', Qt::SkipEmptyParts));
-    std::vector<smartlocker::DeviceConfiguration> devices;
+    QJsonArray deviceArray;
     QSet<QString> watchedMacs;
     for (const QString& rawSpec : specs) {
         const QString spec = rawSpec.trimmed();
@@ -112,25 +146,60 @@ int main(int argc, char* argv[]) {
             fail(QStringLiteral("duplicate Bluetooth device address: %1").arg(id));
             return 2;
         }
-        devices.push_back({smartlocker::DeviceId{*mac}, rssiThreshold, *rssiHysteresis,
-                           static_cast<std::size_t>(*rssiSamples)});
         watchedMacs.insert(id);
+        deviceArray.append(id);
     }
-    if (!devices.empty() && static_cast<std::size_t>(*minimumPresent) > devices.size()) {
+    if (!watchedMacs.isEmpty() && static_cast<qsizetype>(minimumPresent) > watchedMacs.size()) {
         fail(QStringLiteral("--minimum-present (%1) cannot exceed the configured device count (%2)")
-                 .arg(*minimumPresent)
-                 .arg(static_cast<int>(devices.size())));
+                 .arg(minimumPresent)
+                 .arg(static_cast<int>(watchedMacs.size())));
         return 2;
     }
-    smartlocker::Daemon daemon(
-        {.awayDuration = std::chrono::seconds{*awaySeconds},
-         .snoozeDurationCap = std::chrono::seconds{*snoozeSeconds},
-         .postResumeGrace = std::chrono::seconds{*resumeGraceSeconds},
-         .minimumPresentDevices = static_cast<std::size_t>(*minimumPresent),
-         .devices = std::move(devices),
-         .lockWhenBluetoothUnavailable = parser.isSet("lock-when-bluetooth-off")},
-        watchedMacs, watchedMacs.isEmpty(), rssiThreshold, *rssiHysteresis, static_cast<std::size_t>(*rssiSamples),
-        parser.isSet("prelock-notify"), parser.value("lock-command"));
+
+    QJsonObject policy;
+    policy.insert(QStringLiteral("mode"), QStringLiteral("simple"));
+    policy.insert(QStringLiteral("minimumPresent"), minimumPresent);
+    QJsonObject notifications;
+    notifications.insert(QStringLiteral("enabled"), parser.isSet("prelock-notify"));
+    notifications.insert(QStringLiteral("leadSeconds"), prelockLeadSeconds);
+    notifications.insert(QStringLiteral("snoozeAction"), parser.isSet("prelock-snooze-action"));
+    QJsonObject startup;
+    startup.insert(QStringLiteral("mode"), startupMode);
+    QJsonObject cliDefaults;
+    cliDefaults.insert(QStringLiteral("awaySeconds"), awaySeconds);
+    cliDefaults.insert(QStringLiteral("snoozeSeconds"), snoozeSeconds);
+    cliDefaults.insert(QStringLiteral("resumeGraceSeconds"), resumeGraceSeconds);
+    cliDefaults.insert(QStringLiteral("policy"), policy);
+    cliDefaults.insert(QStringLiteral("notifications"), notifications);
+    cliDefaults.insert(QStringLiteral("startup"), startup);
+    cliDefaults.insert(QStringLiteral("adapter"), adapterValue == QStringLiteral("auto") ? QString{} : adapterValue);
+    cliDefaults.insert(QStringLiteral("logLevel"), logLevel);
+    cliDefaults.insert(QStringLiteral("lockWhenBluetoothOff"), parser.isSet("lock-when-bluetooth-off"));
+    cliDefaults.insert(QStringLiteral("devices"), deviceArray);
+
+    const QString systemConfigPath = parser.value("system-config");
+    QString userConfigPath = parser.value("user-config");
+    if (userConfigPath.startsWith(QStringLiteral("~/"))) {
+        userConfigPath = QDir::homePath() + userConfigPath.mid(1);
+    }
+    smartlocker::ConfigStore configStore{systemConfigPath, userConfigPath};
+    const smartlocker::ConfigLoadResult loaded = configStore.load(cliDefaults);
+    const QString configError = loaded.valid ? QString{} : loaded.error;
+    if (!configError.isEmpty()) {
+        qWarning().noquote() << "configuration rejected; keeping CLI defaults:" << configError;
+    }
+
+    smartlocker::DaemonOptions daemonOptions;
+    daemonOptions.systemConfigPath = systemConfigPath;
+    daemonOptions.userConfigPath = userConfigPath;
+    daemonOptions.nixosMarkerPath = parser.value("nixos-marker");
+    daemonOptions.cliDefaults = cliDefaults;
+    daemonOptions.rssiThreshold = rssiThreshold;
+    daemonOptions.rssiHysteresis = rssiHysteresis;
+    daemonOptions.rssiSamples = static_cast<std::size_t>(rssiSamples);
+    daemonOptions.lockCommand = parser.value("lock-command");
+
+    smartlocker::Daemon daemon{std::move(configStore), std::move(daemonOptions), configError};
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
         fail(QStringLiteral("cannot connect to the session bus; is DBUS_SESSION_BUS_ADDRESS set?"));
@@ -143,15 +212,8 @@ int main(int argc, char* argv[]) {
     }
     daemon.start();
     if (!bus.registerService("org.kde.SmartLocker1")) {
-        const QString reason = bus.lastError().message();
-        fail(reason.isEmpty() ? QStringLiteral("failed to own org.kde.SmartLocker1; another instance is already running")
-                              : QStringLiteral("failed to own org.kde.SmartLocker1: %1").arg(reason));
-        bus.unregisterObject("/SmartLocker");
+        fail(QStringLiteral("failed to register org.kde.SmartLocker1: %1").arg(bus.lastError().message()));
         return 1;
     }
-    QObject::connect(&application, &QCoreApplication::aboutToQuit, [&bus] {
-        bus.unregisterObject("/SmartLocker");
-        bus.unregisterService("org.kde.SmartLocker1");
-    });
     return application.exec();
 }

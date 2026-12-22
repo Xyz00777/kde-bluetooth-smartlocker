@@ -21,10 +21,31 @@ PlasmaComponents3.Frame {
     property int bleSignalDbm: 0
     property bool connectionSignalAvailable: false
     property int connectionSignalDbm: 0
+    property int hysteresisValue: 5
+    property int samplesValue: 3
     property bool syncInProgress: false
+    property bool tuningExpanded: false
 
     readonly property bool daemonAvailable: root.daemonClient.state !== "unavailable"
     readonly property string displayName: root.deviceName.length > 0 ? root.deviceName : "Unknown device"
+    readonly property string rssiModeText: {
+        if (!root.watchEnabled) {
+            return "Device disabled";
+        }
+        if (root.bleEnabled && root.bleSignalAvailable) {
+            return "RSSI-dominant: fresh BLE signal available";
+        }
+        if (root.bleEnabled && root.connectionEnabled) {
+            return "RSSI unavailable: falling back to connection scanning";
+        }
+        if (root.connectionEnabled) {
+            return "Connection scanning only (no BLE RSSI)";
+        }
+        if (root.bleEnabled) {
+            return "BLE scanning only: no fresh signal yet";
+        }
+        return "No presence source enabled";
+    }
 
     Layout.fillWidth: true
     padding: Kirigami.Units.largeSpacing
@@ -74,6 +95,17 @@ PlasmaComponents3.Frame {
                 && !connectionThresholdCommitTimer.running
                 && connectionThresholdSlider.value !== connectionThreshold) {
             connectionThresholdSlider.value = connectionThreshold;
+        }
+
+        const hysteresis = root.daemonClient.deviceRssiHysteresis(root.path);
+        root.hysteresisValue = hysteresis;
+        if (!hysteresisSpinBox.activeFocus && hysteresisSpinBox.value !== hysteresis) {
+            hysteresisSpinBox.value = hysteresis;
+        }
+        const samples = root.daemonClient.deviceRssiSamples(root.path);
+        root.samplesValue = samples;
+        if (!samplesSpinBox.activeFocus && samplesSpinBox.value !== samples) {
+            samplesSpinBox.value = samples;
         }
     }
 
@@ -157,9 +189,11 @@ PlasmaComponents3.Frame {
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            columns: 2
+            columnSpacing: Kirigami.Units.smallSpacing
+            rowSpacing: 0
             opacity: root.watchEnabled && root.bleEnabled ? 1 : 0.65
 
             PlasmaComponents3.Label {
@@ -168,7 +202,7 @@ PlasmaComponents3.Frame {
             }
 
             PlasmaComponents3.Label {
-                Layout.minimumWidth: Kirigami.Units.gridUnit * 5
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
                 text: root.bleSignalAvailable ? root.bleSignalDbm + " dBm" : "—"
                 color: root.bleSignalAvailable
@@ -233,9 +267,11 @@ PlasmaComponents3.Frame {
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: Kirigami.Units.smallSpacing
+            columns: 2
+            columnSpacing: Kirigami.Units.smallSpacing
+            rowSpacing: 0
             opacity: root.watchEnabled && root.connectionEnabled ? 1 : 0.65
 
             PlasmaComponents3.Label {
@@ -244,7 +280,7 @@ PlasmaComponents3.Frame {
             }
 
             PlasmaComponents3.Label {
-                Layout.minimumWidth: Kirigami.Units.gridUnit * 5
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
                 text: root.connectionSignalAvailable ? root.connectionSignalDbm + " dBm" : "—"
                 color: root.connectionSignalAvailable
@@ -311,12 +347,65 @@ PlasmaComponents3.Frame {
 
         PlasmaComponents3.Label {
             Layout.fillWidth: true
-            text: "Colored markers show each source's latest fresh signal; slider handles are the saved thresholds."
+            text: root.rssiModeText
+            font: Kirigami.Theme.smallFont
+            color: root.bleEnabled && root.bleSignalAvailable
+                ? Kirigami.Theme.positiveTextColor
+                : Kirigami.Theme.disabledTextColor
+            wrapMode: Text.Wrap
+            Accessible.name: root.rssiModeText
+        }
+
+        PlasmaComponents3.Label {
+            Layout.fillWidth: true
+            text: "Marker: latest signal. Handle: saved threshold."
             font: Kirigami.Theme.smallFont
             color: Kirigami.Theme.disabledTextColor
             wrapMode: Text.Wrap
             opacity: root.watchEnabled ? 1 : 0.65
             Accessible.ignored: true
+        }
+
+        PlasmaComponents3.Button {
+            text: root.tuningExpanded ? "Hide signal tuning" : "Signal tuning"
+            icon.name: root.tuningExpanded ? "go-up" : "go-down"
+            Accessible.name: text + " for " + root.displayName
+            onClicked: root.tuningExpanded = !root.tuningExpanded
+        }
+
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            visible: root.tuningExpanded
+            enabled: root.daemonAvailable && root.watchEnabled
+
+            PlasmaComponents3.Label {
+                Layout.fillWidth: true
+                text: "Hysteresis (dB)"
+                wrapMode: Text.Wrap
+            }
+
+            QQC2.SpinBox {
+                id: hysteresisSpinBox
+                from: 1
+                to: 30
+                Accessible.name: "RSSI hysteresis in dB for " + root.displayName
+                onValueModified: root.daemonClient.setDeviceRssiHysteresis(root.path, value)
+            }
+
+            PlasmaComponents3.Label {
+                Layout.fillWidth: true
+                text: "Averaging samples"
+                wrapMode: Text.Wrap
+            }
+
+            QQC2.SpinBox {
+                id: samplesSpinBox
+                from: 1
+                to: 20
+                Accessible.name: "RSSI averaging window for " + root.displayName
+                onValueModified: root.daemonClient.setDeviceRssiSamples(root.path, value)
+            }
         }
     }
 

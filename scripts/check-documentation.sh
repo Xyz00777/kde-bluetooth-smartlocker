@@ -74,6 +74,10 @@ while IFS= read -r option; do
                     constraint='integer, >= 0'
                     validator='requireNonNegative({"away-seconds", "resume-grace-seconds"})'
                     ;;
+                --prelock-lead-seconds)
+                    constraint='integer, >= 0'
+                    validator='requireNonNegative({"prelock-lead-seconds"})'
+                    ;;
                 --snooze-seconds|--rssi-hysteresis|--rssi-samples|--minimum-present)
                     constraint='integer, > 0'
                     validator='requirePositive({"snooze-seconds", "minimum-present", "rssi-hysteresis", "rssi-samples"})'
@@ -82,7 +86,11 @@ while IFS= read -r option; do
                     constraint='integer, -100..0'
                     validator='rssiThreshold < -100 || rssiThreshold > 0'
                     ;;
-                --prelock-notify|--lock-when-bluetooth-off) constraint=flag ;;
+                --prelock-notify|--lock-when-bluetooth-off|--prelock-snooze-action) constraint=flag ;;
+                --startup-mode) constraint='string, wait|immediate' ;;
+                --adapter) constraint='string, adapter id or auto' ;;
+                --log-level) constraint='string, debug|info|warning|critical' ;;
+                --system-config|--user-config|--nixos-marker) constraint='path' ;;
                 *) fail "CLI type/range source mapping for $option"; continue ;;
             esac
             if [ -n "$validator" ] && ! grep -Fq "$validator" "$root/src/main.cpp"; then

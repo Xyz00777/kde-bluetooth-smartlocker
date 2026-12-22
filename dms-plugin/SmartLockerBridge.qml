@@ -12,6 +12,19 @@ Item {
     property string stateName: "unavailable"
     property var devices: []
     property int snoozeSeconds: 30
+    property int awaySeconds: 30
+    property int resumeGraceSeconds: 30
+    property int minimumPresent: 1
+    property string policyJson: ""
+    property bool prelockNotify: false
+    property int prelockLeadSeconds: 0
+    property bool prelockSnoozeAction: false
+    property string startupMode: "wait"
+    property string adapter: ""
+    property var availableAdapters: []
+    property string logLevel: "warning"
+    property bool strictMode: false
+    property var availableDevices: []
     property string lastError: ""
     property int refreshIntervalSec: 2
     readonly property bool available: stateName !== "unavailable"
@@ -25,6 +38,8 @@ Item {
     property var pendingConnectionEnabled: ({})
     property var pendingThresholds: ({})
     property var pendingConnectionThresholds: ({})
+    property var pendingHysteresis: ({})
+    property var pendingSamples: ({})
     property var pendingState: null
     property var mutationQueue: []
     property var currentMutation: null
@@ -34,6 +49,8 @@ Item {
     property var pendingConnectionToken: ({})
     property var pendingThresholdToken: ({})
     property var pendingConnectionThresholdToken: ({})
+    property var pendingHysteresisToken: ({})
+    property var pendingSamplesToken: ({})
     property int pendingStateToken: 0
     property bool refreshAgain: false
     property bool refreshExpected: false
@@ -44,7 +61,21 @@ Item {
         "printf '__SL_STATE__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 State; printf '\\n'; " +
         "printf '__SL_DEVICES__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 Devices; printf '\\n'; " +
         "printf '__SL_SETTINGS__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 DeviceSettings; printf '\\n'; " +
-        "printf '__SL_SNOOZE__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 SnoozeSeconds"
+        "printf '__SL_SNOOZE__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 SnoozeSeconds; printf '\\n'; " +
+        "printf '__SL_AWAY__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 AwaySeconds; printf '\\n'; " +
+        "printf '__SL_RESUME__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 ResumeGraceSeconds; printf '\\n'; " +
+        "printf '__SL_MINIMUM__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 MinimumPresent; printf '\\n'; " +
+        "printf '__SL_POLICY__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 PolicyJson; printf '\\n'; " +
+        "printf '__SL_PRE_NOTIFY__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 PrelockNotificationsEnabled; printf '\\n'; " +
+        "printf '__SL_PRE_LEAD__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 PrelockLeadSeconds; printf '\\n'; " +
+        "printf '__SL_PRE_SNOOZE__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 PrelockSnoozeAction; printf '\\n'; " +
+        "printf '__SL_STARTUP__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 StartupMode; printf '\\n'; " +
+        "printf '__SL_ADAPTER__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 Adapter; printf '\\n'; " +
+        "printf '__SL_ADAPTERS__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 AvailableAdapters; printf '\\n'; " +
+        "printf '__SL_LOG__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 LogLevel; printf '\\n'; " +
+        "printf '__SL_STRICT__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 StrictMode; printf '\\n'; " +
+        "printf '__SL_AVAILABLE__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 AvailableDevicesJson; printf '\\n'; " +
+        "printf '__SL_LASTERROR__\\n'; busctl --user --json=short call org.kde.SmartLocker1 /SmartLocker org.kde.SmartLocker1 LastError"
 
     Timer {
         interval: Math.max(2, root.refreshIntervalSec) * 1000
@@ -160,6 +191,64 @@ Item {
             function() { root.commitDevice(addr, "connectionRssiThreshold", threshold); root.clearPending(root.pendingConnectionThresholds, root.pendingConnectionThresholdToken, addr, token); },
             function() { root.clearPending(root.pendingConnectionThresholds, root.pendingConnectionThresholdToken, addr, token); });
     }
+    function setDeviceRssiHysteresis(address, value) {
+        var addr = String(address || "");
+        var hysteresis = Math.round(Number(value));
+        if (addr === "" || !isFinite(hysteresis)) return;
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        var token = root.nextMutationId();
+        root.pendingHysteresis[addr] = hysteresis;
+        root.pendingHysteresisToken[addr] = token;
+        root.changed();
+        root.enqueueMutation(root.commandFor("SetDeviceRssiHysteresis", "si", [addr, String(hysteresis)]),
+            function() { root.commitDevice(addr, "hysteresis", hysteresis); root.clearPending(root.pendingHysteresis, root.pendingHysteresisToken, addr, token); },
+            function() { root.clearPending(root.pendingHysteresis, root.pendingHysteresisToken, addr, token); });
+    }
+    function setDeviceRssiSamples(address, value) {
+        var addr = String(address || "");
+        var samples = Math.round(Number(value));
+        if (addr === "" || !isFinite(samples)) return;
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        var token = root.nextMutationId();
+        root.pendingSamples[addr] = samples;
+        root.pendingSamplesToken[addr] = token;
+        root.changed();
+        root.enqueueMutation(root.commandFor("SetDeviceRssiSamples", "si", [addr, String(samples)]),
+            function() { root.commitDevice(addr, "samples", samples); root.clearPending(root.pendingSamples, root.pendingSamplesToken, addr, token); },
+            function() { root.clearPending(root.pendingSamples, root.pendingSamplesToken, addr, token); });
+    }
+    function setAwaySeconds(seconds) { root.mutateInt("SetAwaySeconds", seconds); }
+    function setSnoozeSeconds(seconds) { root.mutateInt("SetSnoozeSeconds", seconds); }
+    function setResumeGraceSeconds(seconds) { root.mutateInt("SetResumeGraceSeconds", seconds); }
+    function setMinimumPresent(count) { root.mutateInt("SetMinimumPresent", count); }
+    function setPrelockNotify(enabled) { root.mutateBool("SetPrelockNotifications", enabled); }
+    function setPrelockLeadSeconds(seconds) { root.mutateInt("SetPrelockLeadSeconds", seconds); }
+    function setPrelockSnoozeAction(enabled) { root.mutateBool("SetPrelockSnoozeAction", enabled); }
+    function setStartupMode(mode) { root.mutateString("SetStartupMode", mode); }
+    function setAdapter(adapter) { root.mutateString("SetAdapter", adapter); }
+    function setLogLevel(level) { root.mutateString("SetLogLevel", level); }
+    function setPolicyJson(json) { root.mutateString("SetPolicyJson", json); }
+    function addDevice(address) { root.mutateString("AddDevice", address); }
+    function removeDevice(address) { root.mutateString("RemoveDevice", address); }
+    function reloadConfig() {
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        var command = ["busctl", "--user", "--json=short", "call", "org.kde.SmartLocker1", "/SmartLocker", "org.kde.SmartLocker1", "ReloadConfig"];
+        root.enqueueMutation(command, function() {}, function() {});
+    }
+    function mutateInt(method, value) {
+        var number = Math.round(Number(value));
+        if (!isFinite(number)) return;
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        root.enqueueMutation(root.commandFor(method, "i", [String(number)]), function() {}, function() {});
+    }
+    function mutateBool(method, value) {
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        root.enqueueMutation(root.commandFor(method, "b", [value ? "true" : "false"]), function() {}, function() {});
+    }
+    function mutateString(method, value) {
+        if (!root.available) { root.setLastError("The SmartLocker daemon is not running."); return; }
+        root.enqueueMutation(root.commandFor(method, "s", [String(value || "")]), function() {}, function() {});
+    }
     function deviceName(address) {
         var settings = root.internalSettings[String(address || "")];
         return settings && typeof settings.name === "string" ? settings.name : "";
@@ -205,6 +294,28 @@ Item {
         var settings = root.internalSettings[String(address || "")];
         return settings && typeof settings.connectionRssiDbm === "number" ? settings.connectionRssiDbm : 0;
     }
+    function deviceRssiHysteresis(address) {
+        var addr = String(address || "");
+        if (Object.prototype.hasOwnProperty.call(root.pendingHysteresis, addr)) {
+            var pending = root.pendingHysteresis[addr];
+            if (typeof pending === "number") return pending;
+        }
+        var settings = root.internalSettings[addr];
+        return settings && typeof settings.hysteresis === "number" ? settings.hysteresis : 5;
+    }
+    function deviceRssiSamples(address) {
+        var addr = String(address || "");
+        if (Object.prototype.hasOwnProperty.call(root.pendingSamples, addr)) {
+            var pending = root.pendingSamples[addr];
+            if (typeof pending === "number") return pending;
+        }
+        var settings = root.internalSettings[addr];
+        return settings && typeof settings.samples === "number" ? settings.samples : 3;
+    }
+    function deviceDeclarative(address) {
+        var settings = root.internalSettings[String(address || "")];
+        return settings && settings.declarative === true;
+    }
     function deviceBleEnabled(address) { return root.deviceScanEnabled(address, "bleEnabled", root.pendingBleEnabled); }
     function deviceConnectionEnabled(address) { return root.deviceScanEnabled(address, "connectionEnabled", root.pendingConnectionEnabled); }
     function deviceScanEnabled(address, key, pending) {
@@ -227,11 +338,15 @@ Item {
             if (Object.keys(root.pendingConnectionEnabled).length !== 0) { root.pendingConnectionEnabled = {}; changedNow = true; }
             if (Object.keys(root.pendingThresholds).length !== 0) { root.pendingThresholds = {}; changedNow = true; }
             if (Object.keys(root.pendingConnectionThresholds).length !== 0) { root.pendingConnectionThresholds = {}; changedNow = true; }
+            if (Object.keys(root.pendingHysteresis).length !== 0) { root.pendingHysteresis = {}; changedNow = true; }
+            if (Object.keys(root.pendingSamples).length !== 0) { root.pendingSamples = {}; changedNow = true; }
             root.pendingEnabledToken = {};
             root.pendingBleToken = {};
             root.pendingConnectionToken = {};
             root.pendingThresholdToken = {};
             root.pendingConnectionThresholdToken = {};
+            root.pendingHysteresisToken = {};
+            root.pendingSamplesToken = {};
             root.pendingState = null;
             root.pendingStateToken = 0;
             var errorLine = (sections.__SL_ERROR__ || [])[0] || "";
@@ -251,6 +366,22 @@ Item {
         if (newSettings !== null && JSON.stringify(newSettings) !== JSON.stringify(root.internalSettings)) { root.internalSettings = newSettings; changedNow = true; }
         var newSnooze = root.parseSnooze((sections.__SL_SNOOZE__ || []).join("\n"));
         if (newSnooze !== null && newSnooze !== root.snoozeSeconds) { root.snoozeSeconds = newSnooze; changedNow = true; }
+        root.applyScalarNumber("__SL_AWAY__", sections, "awaySeconds", 30, function(v) { changedNow = true; });
+        root.applyScalarNumber("__SL_RESUME__", sections, "resumeGraceSeconds", 30, function(v) { changedNow = true; });
+        root.applyScalarNumber("__SL_MINIMUM__", sections, "minimumPresent", 1, function(v) { changedNow = true; });
+        root.applyScalarNumber("__SL_PRE_LEAD__", sections, "prelockLeadSeconds", 0, function(v) { changedNow = true; });
+        root.applyScalarString("__SL_POLICY__", sections, "policyJson", "", function(v) { changedNow = true; });
+        root.applyScalarString("__SL_STARTUP__", sections, "startupMode", "wait", function(v) { changedNow = true; });
+        root.applyScalarString("__SL_ADAPTER__", sections, "adapter", "", function(v) { changedNow = true; });
+        root.applyScalarString("__SL_LOG__", sections, "logLevel", "warning", function(v) { changedNow = true; });
+        root.applyScalarString("__SL_LASTERROR__", sections, "serverError", "", function(v) { changedNow = true; });
+        root.applyScalarBool("__SL_PRE_NOTIFY__", sections, "prelockNotify", false, function(v) { changedNow = true; });
+        root.applyScalarBool("__SL_PRE_SNOOZE__", sections, "prelockSnoozeAction", false, function(v) { changedNow = true; });
+        root.applyScalarBool("__SL_STRICT__", sections, "strictMode", false, function(v) { changedNow = true; });
+        var newAdapters = root.parseStringArray((sections.__SL_ADAPTERS__ || []).join("\n"));
+        if (newAdapters !== null && JSON.stringify(newAdapters) !== JSON.stringify(root.availableAdapters)) { root.availableAdapters = newAdapters; changedNow = true; }
+        var newAvailable = root.parseAvailableDevices((sections.__SL_AVAILABLE__ || []).join("\n"));
+        if (newAvailable !== null && JSON.stringify(newAvailable) !== JSON.stringify(root.availableDevices)) { root.availableDevices = newAvailable; changedNow = true; }
         if (changedNow) root.changed();
     }
     function splitSections(text) {
@@ -259,7 +390,7 @@ Item {
         var lines = String(text || "").split("\n");
         for (var i = 0; i < lines.length; ++i) {
             var line = lines[i];
-            if (/^__SL_(STATE|DEVICES|SETTINGS|SNOOZE)__$/.test(line)) { current = line; sections[current] = []; }
+            if (/^__SL_(STATE|DEVICES|SETTINGS|SNOOZE|AWAY|RESUME|MINIMUM|POLICY|PRE_NOTIFY|PRE_LEAD|PRE_SNOOZE|STARTUP|ADAPTER|ADAPTERS|LOG|STRICT|AVAILABLE|LASTERROR)__$/.test(line)) { current = line; sections[current] = []; }
             else if (line.indexOf("__SL_ERROR__") === 0) { sections.__SL_ERROR__ = [line.substring(12)]; current = "__SL_ERROR__"; }
             else if (current !== "" && line.trim() !== "") sections[current].push(line);
         }
@@ -278,6 +409,49 @@ Item {
         if (value && typeof value === "object" && !Array.isArray(value)
                 && Object.prototype.hasOwnProperty.call(value, "data")) return value.data;
         return value;
+    }
+    function applyScalarNumber(section, sections, key, fallback, changed) {
+        var value = root.parseData((sections[section] || []).join("\n"));
+        if (typeof value === "number" && isFinite(value)) {
+            var rounded = Math.round(value);
+            if (root[key] !== rounded) { root[key] = rounded; changed(rounded); }
+        } else if (root[key] !== fallback && root[key] === undefined) {
+            root[key] = fallback;
+            changed(fallback);
+        }
+    }
+    function applyScalarBool(section, sections, key, fallback, changed) {
+        var value = root.parseData((sections[section] || []).join("\n"));
+        if (typeof value === "boolean") {
+            if (root[key] !== value) { root[key] = value; changed(value); }
+        } else if (root[key] === undefined) {
+            root[key] = fallback;
+            changed(fallback);
+        }
+    }
+    function applyScalarString(section, sections, key, fallback, changed) {
+        var value = root.parseData((sections[section] || []).join("\n"));
+        if (typeof value === "string") {
+            var target = key === "serverError" ? "lastError" : key;
+            if (root[target] !== value) { root[target] = value; changed(value); }
+        }
+    }
+    function parseStringArray(text) {
+        var values = root.parseData(text);
+        if (!Array.isArray(values)) return null;
+        var result = [];
+        for (var i = 0; i < values.length; ++i) if (typeof values[i] === "string") result.push(values[i]);
+        return result;
+    }
+    function parseAvailableDevices(text) {
+        var raw = root.parseData(text);
+        if (typeof raw !== "string") return null;
+        try {
+            var parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : null;
+        } catch (error) {
+            return null;
+        }
     }
     function parseState(text) {
         var value = root.parseData(text);
@@ -313,6 +487,9 @@ Item {
             var connectionRssiDbm = root.unwrapVariant(props.connectionRssiDbm);
             var bleEnabled = root.unwrapVariant(props.bleEnabled);
             var connectionEnabled = root.unwrapVariant(props.connectionEnabled);
+            var hysteresis = root.unwrapVariant(props.hysteresis);
+            var samples = root.unwrapVariant(props.samples);
+            var declarative = root.unwrapVariant(props.declarative);
             result[address] = { name: typeof name === "string" ? name : "",
                 enabled: typeof enabled === "boolean" ? enabled : true,
                 bleEnabled: typeof bleEnabled === "boolean" ? bleEnabled : true,
@@ -322,6 +499,9 @@ Item {
                 connectionRssiAvailable: typeof connectionRssiAvailable === "boolean" ? connectionRssiAvailable : false,
                 connectionRssiDbm: typeof connectionRssiDbm === "number" && isFinite(connectionRssiDbm)
                     ? Math.round(connectionRssiDbm) : 0,
+                hysteresis: typeof hysteresis === "number" && isFinite(hysteresis) ? Math.round(hysteresis) : 5,
+                samples: typeof samples === "number" && isFinite(samples) ? Math.round(samples) : 3,
+                declarative: typeof declarative === "boolean" ? declarative : false,
                 connectionRssiThreshold: typeof connectionThreshold === "number" && isFinite(connectionThreshold)
                     ? Math.round(connectionThreshold) : (typeof threshold === "number" && isFinite(threshold) ? Math.round(threshold) : -70),
                 rssiThreshold: typeof threshold === "number" && isFinite(threshold) ? Math.round(threshold) : -70 };
@@ -383,7 +563,7 @@ Item {
     // do not fall back to the previous daemon value while the refresh is in flight.
     function commitDevice(address, key, value) {
         var current = root.internalSettings[address];
-        var settings = current ? Object.assign({}, current) : { name: "", enabled: true, bleEnabled: true, connectionEnabled: true, bleRssiAvailable: false, bleRssiDbm: 0, connectionRssiAvailable: false, connectionRssiDbm: 0, rssiThreshold: -70, connectionRssiThreshold: -70 };
+        var settings = current ? Object.assign({}, current) : { name: "", enabled: true, bleEnabled: true, connectionEnabled: true, bleRssiAvailable: false, bleRssiDbm: 0, connectionRssiAvailable: false, connectionRssiDbm: 0, rssiThreshold: -70, connectionRssiThreshold: -70, hysteresis: 5, samples: 3, declarative: false };
         settings[key] = value;
         var next = Object.assign({}, root.internalSettings);
         next[address] = settings;

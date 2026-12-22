@@ -49,7 +49,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "This widget is lock-only: Bluetooth presence never unlocks the session. Away delay and minimum present devices are configured on the daemon (NixOS: services.kdeBluetoothSmartlocker); each device's BLE range, connection strength, and scan modes are controlled in the popout."
+        text: "This widget is lock-only: Bluetooth presence never unlocks the session. Open Configuration in the widget popout to edit the policy, timing, notifications, startup mode, adapter, logging, and watched devices; NixOS can declare the same model via services.kdeBluetoothSmartlocker."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap

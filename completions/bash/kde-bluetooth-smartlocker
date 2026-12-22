@@ -2,7 +2,7 @@ _kde_bluetooth_smartlocker() {
     local cur prev words cword
     _init_completion || return
 
-    local opts="--help --help-all --version --device --away-seconds --snooze-seconds --resume-grace-seconds --minimum-present --rssi-threshold --rssi-hysteresis --rssi-samples --prelock-notify --lock-command -h -v"
+    local opts="--help --help-all --version --device --away-seconds --snooze-seconds --resume-grace-seconds --minimum-present --rssi-threshold --rssi-hysteresis --rssi-samples --prelock-notify --prelock-lead-seconds --prelock-snooze-action --startup-mode --adapter --log-level --system-config --user-config --nixos-marker --lock-when-bluetooth-off --lock-command -h -v"
 
     case "${prev}" in
         --device)
@@ -17,7 +17,23 @@ _kde_bluetooth_smartlocker() {
             COMPREPLY=( $(compgen -c -- "${cur}") )
             return 0
             ;;
-        --away-seconds|--snooze-seconds|--resume-grace-seconds|--minimum-present|--rssi-threshold|--rssi-hysteresis|--rssi-samples)
+        --away-seconds|--snooze-seconds|--resume-grace-seconds|--minimum-present|--rssi-threshold|--rssi-hysteresis|--rssi-samples|--prelock-lead-seconds)
+            return 0
+            ;;
+        --startup-mode)
+            COMPREPLY=( $(compgen -W "wait immediate" -- "${cur}") )
+            return 0
+            ;;
+        --log-level)
+            COMPREPLY=( $(compgen -W "debug info warning critical" -- "${cur}") )
+            return 0
+            ;;
+        --adapter)
+            COMPREPLY=( $(compgen -W "auto hci0 hci1" -- "${cur}") )
+            return 0
+            ;;
+        --system-config|--user-config|--nixos-marker)
+            COMPREPLY=( $(compgen -f -- "${cur}") )
             return 0
             ;;
     esac

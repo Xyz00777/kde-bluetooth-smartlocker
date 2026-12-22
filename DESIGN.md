@@ -37,7 +37,7 @@ Spacing comes from `Kirigami.Units`: `smallSpacing` inside a row, `largeSpacing`
 3. Global monitoring switch.
 4. "Watched devices" heading with a count badge.
 5. Empty placeholder or a scrollable device list capped at 320 px.
-6. Snooze / Refresh actions and the lock-only footer note.
+6. Snooze / Settings actions, icon-only Refresh with a tooltip, and the lock-only footer note.
 
 Long device names elide right; addresses elide middle. The layout reflows at narrow panel-popup widths.
 
@@ -54,6 +54,7 @@ Long device names elide right; addresses elide middle. The layout reflows at nar
 - **Accessibility**: state is text; all controls have `Accessible.name`/`Accessible.description`.
 
 ### DevicePolicyRow
+- **Hierarchy**: keep the current signal and source controls visible. Put hysteresis and averaging under a labeled “Signal tuning” disclosure. In narrow cards, stack tuning controls and give the signal track its own row.
 - **Structure**: `PlasmaComponents3.Frame` card with a bold display name (or "Unknown device"), an elided MAC address, a Watch switch, independent BLE and connection scan switches, and separate BLE and connection RSSI threshold sliders from -100 to 0 dBm. Each track carries its source's live RSSI marker; slider handles remain their respective configured thresholds.
 - **Signal state**: show each source's latest fresh RSSI value next to its threshold; hide that source's marker and show "No recent signal" when no fresh sample is available. Markers use the slider highlight color, and adjacent readings use semantic text color for threshold status.
 - **States**: watched/unwatched and BLE-on/BLE-off (the threshold block dims), daemon unavailable, long name/MAC.
@@ -64,8 +65,13 @@ Long device names elide right; addresses elide middle. The layout reflows at nar
 - **Structure**: `PlasmaExtras.PlaceholderMessage` with the Bluetooth icon, "No paired or trusted Bluetooth devices", and an explanation of the auto-watch behavior.
 
 ### Footer
-- **Structure**: Snooze (`chronometer`) and Refresh (`view-refresh`) buttons; the snooze button is disabled while disabled/unavailable/already snoozed.
+- **Structure**: Snooze (`chronometer`), Settings (`configure`) and Refresh (`view-refresh`); the snooze button is disabled while disabled/unavailable/already snoozed.
 - **Note**: a centered "Lock-only · Bluetooth presence never unlocks." line.
+
+### DMS configuration
+- Share the status-first hierarchy without copying Plasma styling: use DMS `Theme`, `StyledText`, and `DankButton`. The status view opens Configuration; Configuration has one Back action and owns its error feedback.
+- Settings scroll inside a bounded viewport aligned with the existing DMS device-list height, so long device lists and advanced policy fields do not stretch the popup beyond the screen.
+- Status wording describes the configured presence policy, not an assumption that all devices must leave.
 
 ## 6. Motion & Interaction
 

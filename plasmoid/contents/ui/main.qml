@@ -45,12 +45,12 @@ PlasmoidItem {
         },
         "monitoring": {
             label: "Monitoring",
-            subtitle: "Watching devices. Locks after all leave.",
+            subtitle: "The presence policy is satisfied.",
             panelStatus: PlasmaCore.Types.PassiveStatus
         },
         "away": {
             label: "Away",
-            subtitle: "All watched devices are away. Locking after the away delay.",
+            subtitle: "The presence policy isn’t satisfied. The lock countdown is running.",
             panelStatus: PlasmaCore.Types.ActiveStatus
         },
         "snoozed": {
@@ -103,13 +103,7 @@ PlasmoidItem {
     }
     readonly property int panelStatus: root.statusInfo.panelStatus
 
-    readonly property string statusSubtitle: {
-        if (client.state === "monitoring") {
-            const count = client.devices.length;
-            return "Watching " + count + (count === 1 ? " device" : " devices") + ". Locks after all leave.";
-        }
-        return root.statusInfo.subtitle;
-    }
+    readonly property string statusSubtitle: root.statusInfo.subtitle
 
     readonly property bool daemonAvailable: client.state !== "unavailable"
     readonly property bool canSnooze: root.daemonAvailable
@@ -222,6 +216,7 @@ PlasmoidItem {
             : PlasmaCore.Types.DefaultBackground
 
         property bool syncingMonitoringSwitch: false
+        property bool showSettings: false
 
         function syncMonitoringSwitch() {
             const shouldBeEnabled = client.state !== "disabled" && client.state !== "unavailable";
@@ -244,6 +239,12 @@ PlasmoidItem {
 
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.largeSpacing
+
+            ColumnLayout {
+                id: statusView
+                visible: !fullRepresentation.showSettings
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.largeSpacing
 
             RowLayout {
                 Layout.fillWidth: true
@@ -418,8 +419,22 @@ PlasmoidItem {
                 }
 
                 PlasmaComponents3.Button {
-                    text: "Refresh"
+                    text: "Settings"
+                    icon.name: "configure"
+                    enabled: root.daemonAvailable
+                    Accessible.name: "Open configuration overview"
+                    Accessible.description: "Open the full configuration overview for policy, timing, notification, adapter, and device settings."
+                    onClicked: {
+                        client.refresh();
+                        fullRepresentation.showSettings = true;
+                    }
+                }
+
+                PlasmaComponents3.Button {
+                    display: QQC2.AbstractButton.IconOnly
                     icon.name: "view-refresh"
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.text: "Refresh status and devices"
                     Accessible.name: "Refresh status and devices"
                     Accessible.description: "Ask the daemon for its current state and watched device list."
                     onClicked: client.refresh()
@@ -433,6 +448,15 @@ PlasmoidItem {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 Accessible.name: text
+            }
+            }
+
+            ConfigOverview {
+                id: configOverview
+                visible: fullRepresentation.showSettings
+                Layout.fillWidth: true
+                daemonClient: client
+                onBackRequested: fullRepresentation.showSettings = false
             }
         }
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.20.0
+
+Polish the Plasma and DMS widgets: clearer presence-policy status, compact device signal tuning, and a scrollable DMS configuration view.
+
+Implement the remaining grill-me design decisions across the daemon, configuration, BlueZ monitoring, and both frontends:
+
+- Layered typed JSON configuration with system/default and user layers, strict system-enforced fields, validated user edits, and NixOS generation-marker reset of runtime overrides.
+- Advanced opt-in multi-device policy with named device groups and nested AND/OR expressions; simple any-of/all-of/N-of-M remains the default; invalid policies are rejected while the last valid policy stays active.
+- Per-device RSSI hysteresis and averaging controls in the daemon, D-Bus API, QML client, Plasma, and DMS.
+- Configurable pre-lock notification lead time with information-only default and optional Snooze action.
+- Configurable startup mode (wait for first observation or immediate absence countdown), configurable log verbosity, and explicit Bluetooth adapter selection.
+- Graphical device picker for paired/trusted BlueZ devices, manual address entry, and removal of user-added devices (declarative devices remain undeletable).
+- Bounded active presence probing fallback, monitor reinitialization after resume, and BlueZ device/adapter inventory APIs.
+- Active graphical session revalidation before locking with the session identifier passed to `loginctl lock-session`.
+- Full configuration overview in the Plasma plasmoid and DMS widget, RSSI-dominant/fallback indicators, and daemon error propagation.
+- NixOS module now exposes the full policy, notification, startup, adapter, logging, strict-mode, and per-device option model and writes the system configuration layer.
+
 ## 0.19.0
 
 Extend the lock-only Bluetooth presence daemon with a portable x86_64 AppImage and user-scoped desktop integration. The AppImage includes the daemon, Qt/QML runtime, DMS plugin, and Qt-matched Plasma integrations, with a per-user installer for the application and systemd user service.

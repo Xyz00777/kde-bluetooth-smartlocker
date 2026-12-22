@@ -1,25 +1,37 @@
 #pragma once
 
 #include "smartlocker/bluez_monitor.hpp"
+#include "smartlocker/config.hpp"
 #include "smartlocker/session_lock_state.hpp"
 #include "smartlocker/state_machine.hpp"
 
-#include <QSet>
+#include <QJsonObject>
 #include <QProcess>
 #include <QSettings>
+#include <QSet>
 #include <QTimer>
+#include <QVariantList>
 #include <QVariantMap>
 
 namespace smartlocker {
+
+struct DaemonOptions {
+    QString systemConfigPath;
+    QString userConfigPath;
+    QString nixosMarkerPath;
+    QJsonObject cliDefaults;
+    int rssiThreshold{-70};
+    int rssiHysteresis{5};
+    std::size_t rssiSamples{3};
+    QString lockCommand{QStringLiteral("loginctl")};
+};
 
 class Daemon final : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.SmartLocker1")
 
 public:
-    Daemon(StateMachineConfiguration configuration, QSet<QString> watchedMacs, bool autoSelect, int rssiThreshold, int rssiHysteresis,
-           std::size_t rssiSamples, bool prelockNotifications,
-           QString lockCommand = QStringLiteral("loginctl"), QObject* parent = nullptr);
+    Daemon(ConfigStore configStore, DaemonOptions options, QString configError, QObject* parent = nullptr);
     ~Daemon() override;
     void start();
 
@@ -30,24 +42,56 @@ public slots:
     Q_SCRIPTABLE [[nodiscard]] int SnoozeSeconds() const;
     Q_SCRIPTABLE [[nodiscard]] int ResumeGraceSeconds() const;
     Q_SCRIPTABLE [[nodiscard]] int MinimumPresent() const;
+    Q_SCRIPTABLE [[nodiscard]] QString PolicyJson() const;
+    Q_SCRIPTABLE [[nodiscard]] bool StrictMode() const;
+    Q_SCRIPTABLE [[nodiscard]] bool PrelockNotificationsEnabled() const;
+    Q_SCRIPTABLE [[nodiscard]] int PrelockLeadSeconds() const;
+    Q_SCRIPTABLE [[nodiscard]] bool PrelockSnoozeAction() const;
+    Q_SCRIPTABLE [[nodiscard]] QString StartupMode() const;
+    Q_SCRIPTABLE [[nodiscard]] QString Adapter() const;
+    Q_SCRIPTABLE [[nodiscard]] QStringList AvailableAdapters() const;
+    Q_SCRIPTABLE [[nodiscard]] QString LogLevel() const;
+    Q_SCRIPTABLE [[nodiscard]] QString LastError() const;
+    Q_SCRIPTABLE [[nodiscard]] QVariantList AvailableDevices() const;
+    Q_SCRIPTABLE [[nodiscard]] QString AvailableDevicesJson() const;
     Q_SCRIPTABLE [[nodiscard]] bool DeviceEnabled(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] bool DeviceBleEnabled(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] bool DeviceConnectionEnabled(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] int DeviceRssiThreshold(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] int DeviceConnectionRssiThreshold(const QString& path) const;
+    Q_SCRIPTABLE [[nodiscard]] int DeviceRssiHysteresis(const QString& path) const;
+    Q_SCRIPTABLE [[nodiscard]] int DeviceRssiSamples(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] QString DeviceName(const QString& path) const;
     Q_SCRIPTABLE [[nodiscard]] QVariantMap DeviceSettings() const;
+
     Q_SCRIPTABLE bool SetEnabled(bool enabled);
+    Q_SCRIPTABLE bool SetAwaySeconds(int seconds);
+    Q_SCRIPTABLE bool SetSnoozeSeconds(int seconds);
+    Q_SCRIPTABLE bool SetResumeGraceSeconds(int seconds);
+    Q_SCRIPTABLE bool SetMinimumPresent(int count);
+    Q_SCRIPTABLE bool SetPolicyJson(const QString& json);
+    Q_SCRIPTABLE bool SetPrelockNotifications(bool enabled);
+    Q_SCRIPTABLE bool SetPrelockLeadSeconds(int seconds);
+    Q_SCRIPTABLE bool SetPrelockSnoozeAction(bool enabled);
+    Q_SCRIPTABLE bool SetStartupMode(const QString& mode);
+    Q_SCRIPTABLE bool SetAdapter(const QString& adapter);
+    Q_SCRIPTABLE bool SetLogLevel(const QString& level);
+    Q_SCRIPTABLE bool ReloadConfig();
+    Q_SCRIPTABLE bool AddDevice(const QString& path);
+    Q_SCRIPTABLE bool RemoveDevice(const QString& path);
     Q_SCRIPTABLE bool SetDeviceEnabled(const QString& path, bool enabled);
     Q_SCRIPTABLE bool SetDeviceBleEnabled(const QString& path, bool enabled);
     Q_SCRIPTABLE bool SetDeviceConnectionEnabled(const QString& path, bool enabled);
     Q_SCRIPTABLE bool SetDeviceRssiThreshold(const QString& path, int thresholdDbm);
     Q_SCRIPTABLE bool SetDeviceConnectionRssiThreshold(const QString& path, int thresholdDbm);
+    Q_SCRIPTABLE bool SetDeviceRssiHysteresis(const QString& path, int hysteresisDb);
+    Q_SCRIPTABLE bool SetDeviceRssiSamples(const QString& path, int sampleCount);
     Q_SCRIPTABLE bool Snooze(int seconds);
 
 signals:
     Q_SCRIPTABLE void StateChanged(const QString& state);
     Q_SCRIPTABLE void SettingsChanged();
+    Q_SCRIPTABLE void ErrorChanged(const QString& message);
 
 private slots:
     void onAvailabilityChanged(bool available);
@@ -64,14 +108,29 @@ private slots:
 private:
     void publishState();
     void persistSettings(const char* context);
+    bool applyEffectiveConfig(const EffectiveConfig& config);
+    void applyDeviceSelection();
+    void applyNixosMarkerReset();
+    void applyLogLevel(const QString& level);
+    void loadRuntimeDeviceSettings(const QString& mac);
+    void addMachineDevice(const QString& mac);
+    void updateErrorMessage();
+    void maybeNotify();
+    void closeNotification();
+    bool failWith(const QString& message);
+    bool requireUnlocked();
+    bool saveUserValue(const QString& dottedKey, const QJsonValue& value, const char* context);
+    QString resolveMac(const QString& spec) const;
+    QString deviceSettingsKey(const QString& mac, const char* name) const;
 
+    ConfigStore configStore_;
+    EffectiveConfig effective_;
+    DaemonOptions options_;
     StateMachine machine_;
     BluezMonitor monitor_;
     QSet<QString> watchedMacs_;
-    bool autoSelect_;
-    int rssiThreshold_{-70};
-    int rssiHysteresis_{5};
-    std::size_t rssiSamples_{3};
+    QSet<QString> declarativeMacs_;
+    bool autoSelect_{false};
     QTimer timer_;
     QTimer deviceSettingsUpdateTimer_;
     QTimer rssiExpiryTimer_;
@@ -79,12 +138,21 @@ private:
     QTimer lockWatchdogTimer_;
     QProcess lockProcess_;
     QSettings settings_{"kde-bluetooth-smartlocker", "daemon"};
-    bool prelockNotifications_;
-    bool started_{false};
-    bool unverifiableLockLogged_{false};
+    bool prelockNotifications_{false};
+    int prelockLeadSeconds_{0};
+    bool prelockSnoozeAction_{false};
+    QString adapter_;
+    QString logLevel_{QStringLiteral("warning")};
+    QString configError_;
+    QString runtimeError_;
+    QString lastError_;
+    bool notificationSentForEpisode_{false};
+    bool bluetoothAvailable_{false};
     QString lockCommand_;
     QString previousState_;
     uint notificationId_{0};
+    bool started_{false};
+    bool unverifiableLockLogged_{false};
 };
 
-}
+} // namespace smartlocker

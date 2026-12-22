@@ -7,6 +7,9 @@
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusMetaType>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QLoggingCategory>
 
@@ -35,6 +38,11 @@ BluezMonitor::BluezMonitor(QObject* parent, QDBusConnection bus)
     qDBusRegisterMetaType<BluezObjects>();
     refreshTimer_.setInterval(kFastRefreshMs);
     connect(&refreshTimer_, &QTimer::timeout, this, [this] { enumerateDevices(); });
+    probeTimer_.setInterval(probeIntervalMs_);
+    connect(&probeTimer_, &QTimer::timeout, this, &BluezMonitor::probeDevices);
+    discoveryStopTimer_.setSingleShot(true);
+    discoveryStopTimer_.setInterval(5000);
+    connect(&discoveryStopTimer_, &QTimer::timeout, this, &BluezMonitor::stopDiscovery);
     connect(&serviceWatcher_, &QDBusServiceWatcher::serviceRegistered, this, &BluezMonitor::onServiceRegistered);
     connect(&serviceWatcher_, &QDBusServiceWatcher::serviceUnregistered, this, &BluezMonitor::onServiceUnregistered);
 }
@@ -54,11 +62,21 @@ void BluezMonitor::onServiceUnregistered(const QString&) {
     macToPaths_.clear();
     pathToMac_.clear();
     deviceNames_.clear();
+    probingInFlight_.clear();
+    discoveringAdapters_.clear();
+    probeTimer_.stop();
+    discoveryStopTimer_.stop();
+    const bool hadDevices = !availableDevices_.isEmpty();
+    const bool hadAdapters = !availableAdapters_.isEmpty();
+    availableDevices_.clear();
+    availableAdapters_.clear();
     for (const QString& mac : previouslyResolved) {
         emit deviceObserved(mac, false, 0, false);
     }
     emit selectedDevicesChanged(autoSelect_ ? QStringList{} : watchedMacs_.values());
     emit availabilityChanged(false);
+    if (hadDevices) emit availableDevicesChanged();
+    if (hadAdapters) emit availableAdaptersChanged();
 }
 
 void BluezMonitor::setRefreshInterval(const int milliseconds) {
@@ -66,6 +84,80 @@ void BluezMonitor::setRefreshInterval(const int milliseconds) {
     // subject to the slow interval once the observed set settles.
     pinnedRefreshIntervalMs_ = milliseconds;
     refreshTimer_.setInterval(milliseconds);
+}
+
+void BluezMonitor::setAdapter(const QString& adapter) {
+    if (adapter_ == adapter) {
+        return;
+    }
+    adapter_ = adapter;
+    if (started_) {
+        enumerateDevices();
+    }
+}
+
+void BluezMonitor::setActiveProbing(const bool enabled) {
+    if (activeProbing_ == enabled) {
+        return;
+    }
+    activeProbing_ = enabled;
+    if (!activeProbing_) {
+        probeTimer_.stop();
+        stopDiscovery();
+    } else if (started_) {
+        probeTimer_.start(probeIntervalMs_);
+    }
+}
+
+void BluezMonitor::setProbeInterval(const int milliseconds) {
+    probeIntervalMs_ = milliseconds;
+    if (activeProbing_ && probeTimer_.isActive()) {
+        probeTimer_.start(probeIntervalMs_);
+    }
+}
+
+void BluezMonitor::updateSelection(const QSet<QString>& watchedMacs, const bool autoSelect) {
+    watchedMacs_ = watchedMacs;
+    autoSelect_ = autoSelect;
+    if (started_) {
+        enumerateDevices();
+    }
+}
+
+void BluezMonitor::reinitialize() {
+    if (!started_) {
+        return;
+    }
+    stopDiscovery();
+    probingInFlight_.clear();
+    QDBusConnectionInterface* interface = bus_.interface();
+    const bool connected = interface != nullptr && interface->isServiceRegistered("org.bluez");
+    if (!connected) {
+        emit availabilityChanged(false);
+        return;
+    }
+    connectionStates_.clear();
+    pathConnectionStates_.clear();
+    everConnected_.clear();
+    lastRssi_.clear();
+    awaitingFreshRssi_.clear();
+    macToPaths_.clear();
+    pathToMac_.clear();
+    deviceNames_.clear();
+    reportedAbsent_.clear();
+    emit availabilityChanged(true);
+    enumerateDevices();
+    if (activeProbing_) {
+        probeTimer_.start(probeIntervalMs_);
+    }
+}
+
+bool BluezMonitor::deviceAdmittedByAdapter(const QString& path) const {
+    if (adapter_.isEmpty()) {
+        return true;
+    }
+    const QString prefix = QStringLiteral("/org/bluez/%1/").arg(adapter_);
+    return path.startsWith(prefix);
 }
 
 QString BluezMonitor::deviceName(const QString& mac) const {
@@ -91,6 +183,9 @@ void BluezMonitor::start(const QSet<QString>& watchedMacs, const bool autoSelect
                  SLOT(onInterfacesRemoved(QDBusObjectPath,QStringList)));
     bus_.connect("org.bluez", QString{}, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", this, SLOT(onInterfacesAdded()));
     refreshTimer_.start();
+    if (activeProbing_) {
+        probeTimer_.start(probeIntervalMs_);
+    }
     if (connected) {
         enumerateDevices();
     }
@@ -109,14 +204,23 @@ void BluezMonitor::enumerateDevices() {
     }
     const BluezObjects objects = reply.value();
     bool hasAdapter = false;
+    QStringList nextAdapters;
+    QMap<QString, QVariantMap> availableByMac;
     QMap<QString, QStringList> nextMacToPaths;
     for (auto object = objects.cbegin(); object != objects.cend(); ++object) {
+        const QString objectPath = object.key().path();
         const auto adapter = object.value().constFind("org.bluez.Adapter1");
-        if (adapter != object.value().cend() && adapter.value().value("Powered", true).toBool()) {
-            hasAdapter = true;
+        if (adapter != object.value().cend()) {
+            const QString adapterId = objectPath.section('/', -1);
+            if (!adapterId.isEmpty() && !nextAdapters.contains(adapterId)) {
+                nextAdapters.append(adapterId);
+            }
+            if ((adapter_.isEmpty() || adapterId == adapter_) && adapter.value().value("Powered", true).toBool()) {
+                hasAdapter = true;
+            }
         }
         const auto device = object.value().constFind("org.bluez.Device1");
-        if (device == object.value().cend()) {
+        if (device == object.value().cend() || !deviceAdmittedByAdapter(objectPath)) {
             continue;
         }
         const QVariantMap& properties = device.value();
@@ -126,10 +230,47 @@ void BluezMonitor::enumerateDevices() {
             continue;
         }
         const QString macId = QString::fromStdString(*mac);
-        if (autoSelect_ ? autoSelectedDevice(properties.value("Paired").toBool(), properties.value("Trusted").toBool())
-                        : watchedMacs_.contains(macId)) {
-            nextMacToPaths[macId].append(object.key().path());
+        const bool paired = properties.value("Paired").toBool();
+        const bool trusted = properties.value("Trusted").toBool();
+        if (paired || trusted) {
+            QVariantMap entry = availableByMac.value(macId);
+            if (entry.isEmpty()) {
+                entry.insert(QStringLiteral("address"), macId);
+                entry.insert(QStringLiteral("name"), QString{});
+                entry.insert(QStringLiteral("path"), objectPath);
+                entry.insert(QStringLiteral("adapter"), objectPath.section('/', 3, 3));
+                entry.insert(QStringLiteral("paired"), false);
+                entry.insert(QStringLiteral("trusted"), false);
+                entry.insert(QStringLiteral("connected"), false);
+            }
+            const QString alias = properties.value("Alias").toString();
+            const QString displayName = alias.isEmpty() ? properties.value("Name").toString() : alias;
+            if (!displayName.isEmpty() && entry.value(QStringLiteral("name")).toString().isEmpty()) {
+                entry.insert(QStringLiteral("name"), displayName);
+            }
+            entry.insert(QStringLiteral("paired"), entry.value(QStringLiteral("paired")).toBool() || paired);
+            entry.insert(QStringLiteral("trusted"), entry.value(QStringLiteral("trusted")).toBool() || trusted);
+            entry.insert(QStringLiteral("connected"),
+                         entry.value(QStringLiteral("connected")).toBool() || properties.value("Connected").toBool());
+            entry.insert(QStringLiteral("watched"), watchedMacs_.contains(macId));
+            availableByMac.insert(macId, entry);
         }
+        if (autoSelect_ ? autoSelectedDevice(paired, trusted) : watchedMacs_.contains(macId)) {
+            nextMacToPaths[macId].append(objectPath);
+        }
+    }
+    nextAdapters.sort();
+    QList<QVariantMap> nextAvailableDevices;
+    for (auto it = availableByMac.cbegin(); it != availableByMac.cend(); ++it) {
+        nextAvailableDevices.append(it.value());
+    }
+    if (nextAdapters != availableAdapters_) {
+        availableAdapters_ = nextAdapters;
+        emit availableAdaptersChanged();
+    }
+    if (nextAvailableDevices != availableDevices_) {
+        availableDevices_ = nextAvailableDevices;
+        emit availableDevicesChanged();
     }
     emit availabilityChanged(hasAdapter);
     QSet<QString> previous;
@@ -282,6 +423,9 @@ void BluezMonitor::onPropertiesChanged(const QString& interface, const QVariantM
         return;
     }
     const QString path = message.path();
+    if (!deviceAdmittedByAdapter(path)) {
+        return;
+    }
     const auto macIt = pathToMac_.constFind(path);
     if (macIt == pathToMac_.cend()) {
         enumerateDevices();
@@ -367,6 +511,72 @@ void BluezMonitor::onInterfacesRemoved(const QDBusObjectPath& path, const QStrin
     // When another path for the same address survives, presence is the union over the
     // remaining objects; the enumeration recomputes it and reports only a real change.
     enumerateDevices();
+}
+
+void BluezMonitor::probeDevices() {
+    if (!activeProbing_ || !started_) {
+        return;
+    }
+    bool needDiscovery = false;
+    QSet<QString> candidates = watchedMacs_;
+    if (autoSelect_) {
+        candidates = QSet<QString>{connectionStates_.keyBegin(), connectionStates_.keyEnd()};
+    }
+    for (const QString& mac : candidates) {
+        if (macConnected(mac)) {
+            continue;
+        }
+        const auto paths = macToPaths_.constFind(mac);
+        if (paths == macToPaths_.cend() || paths->isEmpty()) {
+            needDiscovery = true;
+            continue;
+        }
+        if (probingInFlight_.contains(mac)) {
+            continue;
+        }
+        const QString path = paths->value(0);
+        probingInFlight_.insert(mac);
+        QDBusInterface device{QStringLiteral("org.bluez"), path, QStringLiteral("org.bluez.Device1"), bus_};
+        device.setTimeout(25000);
+        const QDBusPendingCall call = device.asyncCall(QStringLiteral("Connect"));
+        auto* watcher = new QDBusPendingCallWatcher{call, this};
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, mac, path]() {
+            const QDBusPendingReply<> reply = *watcher;
+            watcher->deleteLater();
+            probingInFlight_.remove(mac);
+            if (reply.isError()) {
+                qCDebug(bluezMonitorLog) << "active presence probe failed for" << mac << "via" << path << ":"
+                                         << reply.error().message();
+            }
+        });
+    }
+    if (needDiscovery) {
+        const QStringList adapters = adapter_.isEmpty() ? availableAdapters_ : QStringList{adapter_};
+        for (const QString& id : adapters) {
+            if (discoveringAdapters_.contains(id)) {
+                continue;
+            }
+            QDBusInterface adapter{QStringLiteral("org.bluez"), QStringLiteral("/org/bluez/%1").arg(id),
+                                   QStringLiteral("org.bluez.Adapter1"), bus_};
+            adapter.setTimeout(2000);
+            adapter.asyncCall(QStringLiteral("StartDiscovery"));
+            discoveringAdapters_.insert(id);
+        }
+        if (!discoveringAdapters_.isEmpty() && !discoveryStopTimer_.isActive()) {
+            discoveryStopTimer_.start();
+        }
+    }
+}
+
+void BluezMonitor::stopDiscovery() {
+    for (const QString& id : discoveringAdapters_) {
+        QDBusInterface adapter{QStringLiteral("org.bluez"), QStringLiteral("/org/bluez/%1").arg(id),
+                               QStringLiteral("org.bluez.Adapter1"), bus_};
+        adapter.setTimeout(2000);
+        adapter.asyncCall(QStringLiteral("StopDiscovery"));
+    }
+    discoveringAdapters_.clear();
+    discoveryStopTimer_.stop();
 }
 
 }

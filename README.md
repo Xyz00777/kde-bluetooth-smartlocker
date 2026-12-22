@@ -7,7 +7,10 @@ Lock-only Bluetooth presence daemon for KDE Plasma 6 and DankMaterialShell (DMS)
 - No automatic unlock path exists.
 - Startup/controller failures do not immediately lock.
 - Runtime absence locks only after the configured grace period.
-- An unavailable Bluetooth adapter never *arms* a new absence countdown: an unpowered radio reports no presence, so switching Bluetooth off at the desk cannot lock the session. Pass `--lock-when-bluetooth-off` to lock on that evidence anyway. An absence countdown that was already running when the adapter dropped still completes, because the device was observed absent before the radio went away.
+- Startup/controller failure waits and retries without locking. After a previously healthy observation, an unavailable adapter reports an error and uses the normal configured away duration before locking; `--lock-when-bluetooth-off` additionally opts into fail-secure absence counting during startup.
+- Presence combines BlueZ D-Bus events and periodic enumeration with bounded active probing fallback (device connect attempts and short discovery windows), plus optional per-device RSSI evidence with hysteresis and averaging.
+- Configuration is layered: a system/default JSON layer (written by NixOS) and a user JSON layer written through the daemon's validated API. Strict mode makes system fields authoritative; device lists always extend. A NixOS generation marker clears runtime device overrides on activation.
+- The active graphical session belonging to the daemon user is revalidated immediately before locking and passed to `loginctl lock-session`.
 - A failed lock command is retried after the away duration; a background verifier re-arms locking if the session never actually locks. An unverifiable session counts as "not proven locked" rather than as success, so a lock that silently failed cannot leave the screen unlocked forever.
 - Mutating D-Bus calls (`SetEnabled`, `Snooze`, device toggles, RSSI thresholds) are rejected while the session is locking or locked.
 - Global and per-device disable state is persisted with `QSettings`.
@@ -45,8 +48,16 @@ Available options:
 | `--rssi-hysteresis DB` | `5` | RSSI hysteresis in dB |
 | `--rssi-samples N` | `3` | RSSI averaging window size |
 | `--lock-command CMD` | `loginctl` | Command used to lock the session |
-| `--prelock-notify` | off | Notify when the away countdown starts |
-| `--lock-when-bluetooth-off` | off | Lock after the away duration even when the Bluetooth adapter is unavailable |
+| `--prelock-notify` | off | Notify when the pre-lock lead time is reached (disabled by default) |
+| `--prelock-lead-seconds N` | `0` | Pre-lock lead time; `0` notifies when the away countdown starts |
+| `--prelock-snooze-action` | off | Include a Snooze action in the notification (information-only by default) |
+| `--startup-mode MODE` | `wait` | `wait` for the first device observation (safe default) or `immediate` absence countdown |
+| `--adapter NAME` | `auto` | Select a specific adapter such as `hci0`, or `auto` |
+| `--log-level LEVEL` | `warning` | Structured logging verbosity (`debug`, `info`, `warning`, `critical`) |
+| `--system-config PATH` | `/etc/kde-bluetooth-smartlocker/config.json` | System/default JSON configuration layer |
+| `--user-config PATH` | `~/.config/kde-bluetooth-smartlocker/config.json` | User JSON configuration layer |
+| `--nixos-marker PATH` | `/etc/kde-bluetooth-smartlocker/generation` | Generation marker that clears runtime overrides when changed |
+| `--lock-when-bluetooth-off` | off | Fail-secure startup opt-in: count adapter unavailability as absence even before the first observation |
 
 The daemon also accepts a semicolon-separated `SMARTLOCKER_DEVICES` environment variable. The installed user service reads `%h/.config/kde-bluetooth-smartlocker/service.conf`, for example:
 
@@ -67,6 +78,18 @@ Settings are stored by `QSettings` under `$XDG_CONFIG_HOME/kde-bluetooth-smartlo
     enable = true;
     devices = [ "AA:BB:CC:DD:EE:FF" ];
     awaySeconds = 30;
+    # Optional policy layer:
+    # policyMode = "advanced";
+    # policyGroups = { wearables = [ "AA:BB:CC:DD:EE:FF" ]; };
+    # policyExpression = { group = "wearables"; };
+    # strict = true;
+    # prelockNotify = true;
+    # prelockLeadSeconds = 10;
+    # prelockSnoozeAction = true;
+    # startupMode = "wait";
+    # adapter = "hci0";
+    # logLevel = "info";
+    # deviceOverrides."AA:BB:CC:DD:EE:FF" = { rssiHysteresis = 7; rssiSamples = 4; };
     # Default true. Installs the DMS plugin to
     # /etc/xdg/quickshell/dms-plugins/bluetoothSmartLocker.
     # Set false if you install the same plugin through DMS's own
@@ -192,4 +215,4 @@ Run the checker manually with:
 
 ## Status
 
-The lock-only daemon, BlueZ monitoring, RSSI policy, D-Bus API (with a session-locked mutation gate), lock retry and verification, graphical Plasma controls, the DMS plugin, CMake build, Nix package, and NixOS module are implemented and covered by automated tests. The lock path is exercised end to end by a test that runs the real daemon against a recording lock command, so no session is ever locked. A real Plasma-session lock test and rendered Plasma visual QA remain deployment checks rather than automated build tests.
+The lock-only daemon, layered declarative configuration with strict mode and generation-marker reset, simple and advanced named-group boolean multi-device policies, BlueZ monitoring with bounded active probing, per-device RSSI threshold/hysteresis/averaging, pre-lock notification lead time and action options, configurable startup/adapter/logging, graphical device picker and configuration overviews in both Plasma and DMS, D-Bus API (with a session-locked mutation gate), active-session revalidation before locking, lock retry and verification, CMake build, Nix package, and NixOS module are implemented and covered by automated tests. The lock path is exercised end to end by a test that runs the real daemon against a recording lock command, so no session is ever locked. A real Plasma-session lock test and rendered Plasma visual QA remain deployment checks rather than automated build tests.

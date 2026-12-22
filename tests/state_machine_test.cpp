@@ -15,6 +15,7 @@ using smartlocker::autoSelectedDevice;
 using smartlocker::macFromBluezPath;
 using smartlocker::normalizeDeviceSpec;
 using smartlocker::MachineState;
+using smartlocker::PolicyExpression;
 using smartlocker::StateMachine;
 using smartlocker::StateMachineConfiguration;
 using smartlocker::TimePoint;
@@ -67,19 +68,20 @@ StateMachineConfiguration configuredForOneDeviceLockingWhenBluetoothOff() {
     return configuration;
 }
 
-void testBluetoothUnavailableDoesNotLockByDefault() {
-    // Given: Bluetooth has produced a present observation.
+void testBluetoothUnavailableAfterHealthyObservationLocksAfterAwayDuration() {
+    // Given: Bluetooth produced a healthy present observation.
     StateMachine machine{configuredForOneDevice()};
     machine.setBluetoothAvailable(true, at(0));
     machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -50}, at(0));
 
-    // When: the adapter is switched off, which carries no presence information at all.
+    // When: the adapter fails after the healthy session.
     machine.setBluetoothAvailable(false, at(1));
 
-    // Then: no lock is ever requested, however long the adapter stays off.
-    require(machine.advanceTo(at(10)) == Action::None);
-    require(machine.advanceTo(at(10'000)) == Action::None);
+    // Then: Error is reported while the normal away duration gates the lock (Q22-RUNTIME).
     require(machine.state() == MachineState::Error);
+    require(machine.advanceTo(at(10)) == Action::None);
+    require(machine.advanceTo(at(11)) == Action::Lock);
+    require(machine.state() == MachineState::Locked);
 }
 
 void testBluetoothUnavailableLocksWhenExplicitlyOptedIn() {
@@ -95,22 +97,21 @@ void testBluetoothUnavailableLocksWhenExplicitlyOptedIn() {
     require(machine.state() == MachineState::Locked);
 }
 
-void testBluetoothReturnAfterIdleAdapterStartsFreshCountdown() {
-    // Given: the adapter was switched off while the device was present, so no countdown was armed.
+void testBluetoothReturnWithPresentDeviceCancelsRuntimeFailureCountdown() {
+    // Given: the adapter failed after a healthy observation, arming the runtime-failure countdown.
     StateMachine machine{configuredForOneDevice()};
     machine.setBluetoothAvailable(true, at(0));
     machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -50}, at(0));
-
-    // When: the adapter returns with the device now absent.
     machine.setBluetoothAvailable(false, at(1));
-    require(machine.advanceTo(at(500)) == Action::None);
-    machine.setBluetoothAvailable(true, at(501));
-    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = false, .rssiDbm = std::nullopt}, at(501));
+    require(machine.advanceTo(at(5)) == Action::None);
 
-    // Then: the countdown starts from the adapter's return rather than expiring immediately, because
-    // nothing was observed during the outage.
-    require(machine.advanceTo(at(510)) == Action::None);
-    require(machine.advanceTo(at(511)) == Action::Lock);
+    // When: the adapter returns and the device is observed present before the deadline.
+    machine.setBluetoothAvailable(true, at(6));
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -50}, at(6));
+
+    // Then: the countdown is cancelled.
+    require(machine.state() == MachineState::Monitoring);
+    require(machine.advanceTo(at(60)) == Action::None);
 }
 
 void testAwayDurationBoundaryIsInclusive() {
@@ -619,6 +620,72 @@ void testSnoozeExceedingCapThrows() {
     require(threw);
 }
 
+void testAdvancedPolicyNamedGroupsAndNestedBooleanExpressions() {
+    StateMachineConfiguration configuration{
+        .awayDuration = 10s,
+        .snoozeDurationCap = 30s,
+        .postResumeGrace = 30s,
+        .minimumPresentDevices = 1,
+        .devices = {
+            DeviceConfiguration{.id = DeviceId{"phone"}, .rssiThresholdDbm = -70, .rssiHysteresisDb = 5, .rssiSampleCount = 3},
+            DeviceConfiguration{.id = DeviceId{"watch"}, .rssiThresholdDbm = -70, .rssiHysteresisDb = 5, .rssiSampleCount = 3},
+            DeviceConfiguration{.id = DeviceId{"tablet"}, .rssiThresholdDbm = -70, .rssiHysteresisDb = 5, .rssiSampleCount = 3},
+        },
+        .policyExpression = PolicyExpression::allOf({
+            PolicyExpression::group("wearables"),
+            PolicyExpression::anyOf({PolicyExpression::device("tablet"), PolicyExpression::device("watch")}),
+        }),
+        .policyGroups = {{"wearables", {DeviceId{"phone"}, DeviceId{"watch"}}}},
+    };
+    StateMachine machine{configuration};
+    machine.setBluetoothAvailable(true, at(0));
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -50}, at(0));
+    machine.observe(DeviceId{"watch"}, DeviceObservation{.connected = false, .rssiDbm = std::nullopt}, at(0));
+    machine.observe(DeviceId{"tablet"}, DeviceObservation{.connected = false, .rssiDbm = std::nullopt}, at(0));
+    // wearables (phone) is present, but the (tablet OR watch) branch is false.
+    require(machine.state() == MachineState::AwaitingAbsence);
+    machine.observe(DeviceId{"watch"}, DeviceObservation{.connected = true, .rssiDbm = -50}, at(1));
+    require(machine.state() == MachineState::Monitoring);
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = false, .rssiDbm = std::nullopt}, at(2));
+    machine.observe(DeviceId{"watch"}, DeviceObservation{.connected = false, .rssiDbm = std::nullopt}, at(2));
+    require(machine.state() == MachineState::AwaitingAbsence);
+}
+
+void testImmediateStartupModeArmsAbsenceBeforeFirstObservation() {
+    auto configuration = configuredForOneDevice();
+    configuration.requireInitialObservation = false;
+    StateMachine machine{configuration};
+    machine.setBluetoothAvailable(true, at(0));
+    require(machine.state() == MachineState::AwaitingAbsence);
+    require(machine.advanceTo(at(10)) == Action::Lock);
+
+    auto failure = configuredForOneDevice();
+    failure.requireInitialObservation = false;
+    StateMachine unavailable{failure};
+    unavailable.setBluetoothAvailable(false, at(0));
+    require(unavailable.state() == MachineState::Error);
+    require(unavailable.advanceTo(at(60)) == Action::None);
+}
+
+void testPerDeviceHysteresisAndAveragingSetters() {
+    StateMachine machine{configuredForOneDevice()};
+    machine.setBluetoothAvailable(true, at(0));
+    machine.setDeviceRssiSamples(DeviceId{"phone"}, 2, at(0));
+    machine.setDeviceRssiHysteresis(DeviceId{"phone"}, 10, at(0));
+    require(machine.deviceRssiSamples(DeviceId{"phone"}) == 2);
+    require(machine.deviceRssiHysteresis(DeviceId{"phone"}) == 10);
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -60}, at(1));
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -60}, at(2));
+    require(machine.state() == MachineState::Monitoring);
+    // Hysteresis of 10 dB keeps -75 present after an average of -75 >= -80.
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -85}, at(3));
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -75}, at(4));
+    require(machine.state() == MachineState::Monitoring);
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -92}, at(5));
+    machine.observe(DeviceId{"phone"}, DeviceObservation{.connected = true, .rssiDbm = -92}, at(6));
+    require(machine.state() == MachineState::AwaitingAbsence);
+}
+
 void testMinimumPresentExceedingDevicesThrows() {
     bool threw = false;
     try {
@@ -679,9 +746,9 @@ void testAutoSelectionRequiresPairedOrTrusted() {
 
 int main() {
     testStartupBluetoothFailureDoesNotLock();
-    testBluetoothUnavailableDoesNotLockByDefault();
+    testBluetoothUnavailableAfterHealthyObservationLocksAfterAwayDuration();
     testBluetoothUnavailableLocksWhenExplicitlyOptedIn();
-    testBluetoothReturnAfterIdleAdapterStartsFreshCountdown();
+    testBluetoothReturnWithPresentDeviceCancelsRuntimeFailureCountdown();
     testAwayDurationBoundaryIsInclusive();
     testDeviceReturnBeforeDeadlineCancelsPendingLock();
     testEmptyDeviceSetNeverLocks();
@@ -711,6 +778,9 @@ int main() {
     testLockedStateClearsWhenDeviceReturns();
     testLockFailureRetriesAfterAwayDuration();
     testSnoozeExceedingCapThrows();
+    testAdvancedPolicyNamedGroupsAndNestedBooleanExpressions();
+    testImmediateStartupModeArmsAbsenceBeforeFirstObservation();
+    testPerDeviceHysteresisAndAveragingSetters();
     testMinimumPresentExceedingDevicesThrows();
     testDeviceSpecNormalization();
     testLegacyPathExtractsCanonicalMac();

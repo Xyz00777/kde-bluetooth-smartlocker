@@ -113,6 +113,15 @@ BluezObjects adapterOnly(const bool powered) {
     };
 }
 
+BluezObjects adapterAndDevice(const bool powered) {
+    BluezObjects objects = adapterOnly(powered);
+    const BluezObjects device = singleDevice(deviceProperties(true, -50, QStringLiteral("AdapterPhone")));
+    for (auto it = device.constBegin(); it != device.constEnd(); ++it) {
+        objects.insert(it.key(), it.value());
+    }
+    return objects;
+}
+
 // org.bluez stand-in, split across two objects because BlueZ exposes the object manager and
 // the properties interface as separate D-Bus interfaces.
 class FakeBluez final : public QObject, protected QDBusContext {
@@ -531,6 +540,29 @@ int main(int argc, char* argv[]) {
     publish(fake, adapterOnly(false));
     spinFor(250);
     check(configuredObserved.count() == 0, "no absence is reported while no adapter is powered");
+
+    // Adapter selection filters devices/inventory, and bounded active probing/reinitialize are safe to exercise.
+    publish(fake, adapterAndDevice(true));
+    smartlocker::BluezMonitor adapterMonitor(nullptr, bus);
+    adapterMonitor.setRefreshInterval(30);
+    adapterMonitor.setAdapter(QStringLiteral("hci1"));
+    QSignalSpy adapterAvailability(&adapterMonitor, &smartlocker::BluezMonitor::availabilityChanged);
+    adapterMonitor.start({kMac}, false);
+    spinFor(250);
+    check(adapterMonitor.availableAdapters().contains(QStringLiteral("hci0")), "adapter inventory reports present adapters");
+    check(adapterMonitor.availableDevices().isEmpty(), "selected missing adapter filters out other adapters' devices");
+    check(!adapterAvailability.isEmpty() && adapterAvailability.last().at(0).toBool() == false,
+          "selected missing adapter is unavailable");
+    adapterMonitor.setAdapter(QStringLiteral("hci0"));
+    spinFor(250);
+    check(adapterMonitor.availableDevices().size() == 1, "selected adapter exposes its paired devices");
+    adapterMonitor.setProbeInterval(40);
+    adapterMonitor.setActiveProbing(true);
+    spinFor(120);
+    adapterMonitor.reinitialize();
+    spinFor(120);
+    adapterMonitor.setActiveProbing(false);
+    check(adapterMonitor.availableDevices().size() == 1, "reinitialize keeps adapter device inventory available");
 
     service.quit();
     service.wait(3000);

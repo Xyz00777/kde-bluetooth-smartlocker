@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(kde_bluetooth_smartlocker VERSION 0.19.0 LANGUAGES CXX)
+project(kde_bluetooth_smartlocker VERSION 0.20.0 LANGUAGES CXX)
 
 include(CTest)
 set(CMAKE_AUTOMOC ON)
@@ -16,8 +16,10 @@ add_executable(kde-bluetooth-smartlocker
     src/main.cpp
     src/daemon.cpp
     src/bluez_monitor.cpp
+    src/config.cpp
     include/smartlocker/daemon.hpp
     include/smartlocker/bluez_monitor.hpp
+    include/smartlocker/config.hpp
 )
 target_link_libraries(kde-bluetooth-smartlocker PRIVATE Qt6::Core Qt6::DBus smartlocker-state-machine)
 target_compile_options(kde-bluetooth-smartlocker PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -94,6 +96,10 @@ if(BUILD_TESTING)
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/device_settings_dbus_test.sh $<TARGET_FILE:kde-bluetooth-smartlocker> $<TARGET_FILE:device-settings-fake-services>
     )
     set_tests_properties(daemon-device-settings-api PROPERTIES TIMEOUT 30)
+    add_test(NAME daemon-config-api
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_api_dbus_test.sh $<TARGET_FILE:kde-bluetooth-smartlocker> $<TARGET_FILE:device-settings-fake-services>
+    )
+    set_tests_properties(daemon-config-api PROPERTIES TIMEOUT 45)
     # Drives the real daemon to the lock path with a recording lock command, so the screen can
     # never actually be locked. Verifies the absence -> countdown -> lock-session execution.
     add_test(NAME daemon-lock-path

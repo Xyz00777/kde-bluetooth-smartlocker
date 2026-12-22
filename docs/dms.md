@@ -98,7 +98,7 @@ The plugin exposes a small set of widget settings in DMS:
 | `showThresholds` | bool | `true` | Show the per-device BLE range and connection strength sliders in the popout. |
 | `refreshIntervalSec` | int | `2` | How often the widget polls the daemon over `busctl`, in seconds (2–30), including the latest RSSI marker. |
 
-These are widget preferences only. Per-device BLE/connection switches and both RSSI thresholds are saved by the daemon and can be changed in each device row. The watched devices, away duration, and default RSSI thresholds remain daemon settings, for example through the NixOS module or the daemon CLI.
+These are widget preferences only. The popout's **Configuration** view edits the daemon's validated configuration API (watched devices and paired-device picker, simple/advanced policy, away/snooze/resume timing, notification enable/lead/Snooze action, startup mode, adapter, and log level). Per-device BLE/connection switches, both RSSI thresholds, hysteresis, and averaging are saved by the daemon and can be changed in each device row. The same model is available declaratively through the NixOS module or the daemon CLI/config files.
 
 ## Lock-only safety
 
