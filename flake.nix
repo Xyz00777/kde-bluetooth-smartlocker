@@ -29,7 +29,7 @@
       # minor-version ABI mismatch.
       mkPackage = pkgs: pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker";
-        version = "0.20.0";
+        version = "0.20.1";
         src = self;
         # dbus is needed by the test suite, which runs a private message bus so BlueZ
         # signals are actually routed rather than dropped by a peer-to-peer endpoint.
@@ -81,7 +81,7 @@
           else throw "Missing ${file} from the flake source. Track the fixture for pure evaluation, or run local evaluation with --impure from the workspace root.";
       in pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker-plasma-qt6_11";
-        version = "0.20.0";
+        version = "0.20.1";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -164,7 +164,7 @@
 
       mkAppImage = system:
         let
-          appVersion = "0.20.0";
+          appVersion = "0.20.1";
           pkgs = import nixpkgs-qt612 { inherit system; };
           hostPkgs = import nixpkgs { inherit system; };
           daemon = (mkPackage pkgs).overrideAttrs (old: {
@@ -421,7 +421,8 @@
             environment.etc =
               {
                 "kde-bluetooth-smartlocker/config.json".text = builtins.toJSON systemConfig;
-                "kde-bluetooth-smartlocker/generation".text = toString config.system.build.toplevel;
+                "kde-bluetooth-smartlocker/generation".text =
+                  "${config.system.nixos.label}-${builtins.hashString "sha256" (builtins.toJSON systemConfig)}";
               }
               // lib.optionalAttrs cfg.installDmsPlugin {
                 "xdg/quickshell/dms-plugins/bluetoothSmartLocker".source =

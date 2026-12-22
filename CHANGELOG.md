@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.1
+
+Fix an infinite recursion in the NixOS module when evaluating the generation marker: derive it from the NixOS label and a hash of the declarative module configuration instead of referencing `config.system.build.toplevel`.
+
 ## 0.20.0
 
 Polish the Plasma and DMS widgets: clearer presence-policy status, compact device signal tuning, and a scrollable DMS configuration view.
