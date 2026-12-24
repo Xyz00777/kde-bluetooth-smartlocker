@@ -102,10 +102,8 @@ struct StateMachineConfiguration {
     // Startup/controller failure still waits and retries without locking (Q22).
     bool requireInitialObservation{true};
 
-    // Owner decision Q22-RUNTIME: after a previously healthy observation, an unavailable
-    // adapter reports the error and uses the normal configured away duration before locking.
-    // This opt-in additionally treats an unavailable adapter as absence during startup
-    // (fail-secure mode; off by default so startup failures never lock).
+    // Fail-secure opt-in: by default, adapter unavailability cannot trigger locking,
+    // though an existing away countdown is preserved and may trigger after recovery.
     bool lockWhenBluetoothUnavailable{false};
 
     // Owner decision Q26: when set, presence uses this named-group boolean expression

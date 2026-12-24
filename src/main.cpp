@@ -23,7 +23,7 @@ Q_LOGGING_CATEGORY(smartLockerMainLog, "org.kde.smartlocker.main")
 int main(int argc, char* argv[]) {
     QCoreApplication application{argc, argv};
     application.setApplicationName("kde-bluetooth-smartlocker");
-    application.setApplicationVersion("0.20.3");
+    application.setApplicationVersion("0.20.5");
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Lock-only Bluetooth presence daemon for desktop environments");
@@ -47,7 +47,7 @@ int main(int argc, char* argv[]) {
     parser.addOption({"user-config", "User JSON configuration layer written by the daemon's validated API.", "path", "~/.config/kde-bluetooth-smartlocker/config.json"});
     parser.addOption({"nixos-marker", "NixOS generation marker; changing it clears runtime overrides.", "path", "/etc/kde-bluetooth-smartlocker/generation"});
     parser.addOption({"lock-command", "Command used to lock the session.", "command", "loginctl"});
-    parser.addOption({"lock-when-bluetooth-off", "Allow Bluetooth adapter unavailability to count toward locking (fail-secure startup opt-in)."});
+    parser.addOption({"lock-when-bluetooth-off", "Allow locking while the Bluetooth adapter is unavailable (fail-secure opt-in)."});
     parser.process(application);
 
     const auto positive = [&parser](const QString& name) -> std::optional<int> {

@@ -1093,8 +1093,12 @@ void Daemon::onLockProcessError(const QProcess::ProcessError error) {
 void Daemon::onLockProcessFinished(const int exitCode, const QProcess::ExitStatus exitStatus) {
     lockWatchdogTimer_.stop();
     if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-        qCWarning(smartLockerLog) << "lock command exited unsuccessfully" << exitCode << exitStatus;
-        runtimeError_ = tr("The lock command exited unsuccessfully (code %1).").arg(exitCode);
+        const QString standardError = QString::fromLocal8Bit(lockProcess_.readAllStandardError()).trimmed();
+        qCWarning(smartLockerLog) << "lock command exited unsuccessfully" << exitCode << exitStatus
+                                  << "stderr:" << standardError;
+        runtimeError_ = tr("The lock command exited unsuccessfully (code %1): %2")
+                            .arg(exitCode)
+                            .arg(standardError.isEmpty() ? tr("no error details") : standardError);
         machine_.clearLocked(now());
         publishState();
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.5
+
+Make Bluetooth adapter unavailability stop lock attempts by default, including after a healthy observation. Preserve an in-progress away countdown for recovery; `--lock-when-bluetooth-off` now opts into fail-secure locking while the adapter is unavailable. Include the lock command's stderr in failure logs and runtime errors to make rejected session-lock requests diagnosable.
+
 ## 0.20.3
 
 Include `systemd` (`busctl`) and `python3` in `mkPackage`'s `nativeBuildInputs` in `flake.nix` so the isolated D-Bus CTest suites (`daemon-device-settings-api` and `daemon-config-api`) do not fail when building against a `nixpkgs` that does not propagate them.

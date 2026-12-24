@@ -7,7 +7,7 @@ Lock-only Bluetooth presence daemon for KDE Plasma 6 and DankMaterialShell (DMS)
 - No automatic unlock path exists.
 - Startup/controller failures do not immediately lock.
 - Runtime absence locks only after the configured grace period.
-- Startup/controller failure waits and retries without locking. After a previously healthy observation, an unavailable adapter reports an error and uses the normal configured away duration before locking; `--lock-when-bluetooth-off` additionally opts into fail-secure absence counting during startup.
+- An unavailable Bluetooth adapter reports an error but does not trigger a lock by default, including after a previously healthy observation. The existing away countdown is preserved and may trigger when Bluetooth becomes available again. `--lock-when-bluetooth-off` opts into fail-secure locking while the adapter is unavailable.
 - Presence combines BlueZ D-Bus events and periodic enumeration with bounded active probing fallback (device connect attempts and short discovery windows), plus optional per-device RSSI evidence with hysteresis and averaging.
 - Configuration is layered: a system/default JSON layer (written by NixOS) and a user JSON layer written through the daemon's validated API. Strict mode makes system fields authoritative; device lists always extend. A NixOS generation marker clears runtime device overrides on activation.
 - The active graphical session belonging to the daemon user is revalidated immediately before locking and passed to `loginctl lock-session`.
@@ -57,7 +57,7 @@ Available options:
 | `--system-config PATH` | `/etc/kde-bluetooth-smartlocker/config.json` | System/default JSON configuration layer |
 | `--user-config PATH` | `~/.config/kde-bluetooth-smartlocker/config.json` | User JSON configuration layer |
 | `--nixos-marker PATH` | `/etc/kde-bluetooth-smartlocker/generation` | Generation marker that clears runtime overrides when changed |
-| `--lock-when-bluetooth-off` | off | Fail-secure startup opt-in: count adapter unavailability as absence even before the first observation |
+| `--lock-when-bluetooth-off` | off | Fail-secure opt-in: allow locking while the Bluetooth adapter is unavailable |
 
 The daemon also accepts a semicolon-separated `SMARTLOCKER_DEVICES` environment variable. The installed user service reads `%h/.config/kde-bluetooth-smartlocker/service.conf`, for example:
 

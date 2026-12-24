@@ -68,7 +68,7 @@ StateMachineConfiguration configuredForOneDeviceLockingWhenBluetoothOff() {
     return configuration;
 }
 
-void testBluetoothUnavailableAfterHealthyObservationLocksAfterAwayDuration() {
+void testBluetoothUnavailableAfterHealthyObservationDoesNotLockByDefault() {
     // Given: Bluetooth produced a healthy present observation.
     StateMachine machine{configuredForOneDevice()};
     machine.setBluetoothAvailable(true, at(0));
@@ -77,11 +77,11 @@ void testBluetoothUnavailableAfterHealthyObservationLocksAfterAwayDuration() {
     // When: the adapter fails after the healthy session.
     machine.setBluetoothAvailable(false, at(1));
 
-    // Then: Error is reported while the normal away duration gates the lock (Q22-RUNTIME).
+    // Then: Error is reported and the default policy never locks without Bluetooth.
     require(machine.state() == MachineState::Error);
     require(machine.advanceTo(at(10)) == Action::None);
-    require(machine.advanceTo(at(11)) == Action::Lock);
-    require(machine.state() == MachineState::Locked);
+    require(machine.advanceTo(at(60)) == Action::None);
+    require(machine.state() == MachineState::Error);
 }
 
 void testBluetoothUnavailableLocksWhenExplicitlyOptedIn() {
@@ -175,10 +175,12 @@ void testControllerFailureDuringAbsenceCountdownPreservesDeadline() {
 
     machine.setBluetoothAvailable(false, at(5));
 
-    // The countdown is intentionally preserved; Error while Bluetooth is unavailable is incidental state reporting.
+    // The countdown is preserved, but must not trigger while Bluetooth is unavailable.
     require(machine.state() == MachineState::Error);
     require(machine.advanceTo(at(10)) == Action::None);
-    require(machine.advanceTo(at(11)) == Action::Lock);
+    require(machine.advanceTo(at(11)) == Action::None);
+    machine.setBluetoothAvailable(true, at(12));
+    require(machine.advanceTo(at(12)) == Action::Lock);
     require(machine.state() == MachineState::Locked);
 }
 
@@ -746,7 +748,7 @@ void testAutoSelectionRequiresPairedOrTrusted() {
 
 int main() {
     testStartupBluetoothFailureDoesNotLock();
-    testBluetoothUnavailableAfterHealthyObservationLocksAfterAwayDuration();
+    testBluetoothUnavailableAfterHealthyObservationDoesNotLockByDefault();
     testBluetoothUnavailableLocksWhenExplicitlyOptedIn();
     testBluetoothReturnWithPresentDeviceCancelsRuntimeFailureCountdown();
     testAwayDurationBoundaryIsInclusive();

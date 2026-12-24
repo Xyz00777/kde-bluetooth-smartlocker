@@ -289,6 +289,9 @@ Action StateMachine::advanceTo(const TimePoint now) {
     if (state_ == MachineState::Snoozed || state_ == MachineState::Starting) {
         return Action::None;
     }
+    if (!bluetoothAvailable_ && !configuration_.lockWhenBluetoothUnavailable) {
+        return Action::None;
+    }
     if (locked_) {
         return Action::None;
     }

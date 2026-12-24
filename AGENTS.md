@@ -82,7 +82,7 @@ kde-bluetooth-smartlocker/
 - Device specs and D-Bus IDs use canonical uppercase colon-separated Bluetooth MAC addresses; legacy object paths are accepted only as config input.
 - Empty device config dynamically watches every BlueZ Device1 marked paired or trusted.
 - `InterfacesRemoved` from BlueZ = device absence.
-- Startup/controller failure waits and retries without locking. After a previously healthy observation, an unavailable adapter reports Error and uses the normal away duration before locking (Q22-RUNTIME); `--lock-when-bluetooth-off` additionally opts into fail-secure startup absence.
+- Bluetooth adapter unavailability reports Error and never triggers a lock by default, including after a healthy observation. The away countdown is preserved and can trigger after Bluetooth returns; `--lock-when-bluetooth-off` opts into fail-secure locking while unavailable.
 
 ## COMMANDS
 ```bash

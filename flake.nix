@@ -29,7 +29,7 @@
       # minor-version ABI mismatch.
       mkPackage = pkgs: pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker";
-        version = "0.20.3";
+        version = "0.20.5";
         src = self;
         # dbus, systemd (busctl), and python3 are needed by the test suite, which runs
         # private message buses so BlueZ signals are routed rather than dropped.
@@ -83,7 +83,7 @@
           else throw "Missing ${file} from the flake source. Track the fixture for pure evaluation, or run local evaluation with --impure from the workspace root.";
       in pkgs.stdenv.mkDerivation {
         pname = "kde-bluetooth-smartlocker-plasma-qt6_11";
-        version = "0.20.3";
+        version = "0.20.5";
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type:
@@ -166,7 +166,7 @@
 
       mkAppImage = system:
         let
-          appVersion = "0.20.3";
+          appVersion = "0.20.5";
           pkgs = import nixpkgs-qt612 { inherit system; };
           hostPkgs = import nixpkgs { inherit system; };
           daemon = (mkPackage pkgs).overrideAttrs (old: {
@@ -410,7 +410,7 @@
             lockWhenBluetoothOff = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Treat an unavailable Bluetooth adapter as absence even during startup (fail-secure opt-in).";
+              description = "Allow locking while the Bluetooth adapter is unavailable (fail-secure opt-in).";
             };
             deviceOverrides = lib.mkOption {
               type = lib.types.attrsOf lib.types.anything;

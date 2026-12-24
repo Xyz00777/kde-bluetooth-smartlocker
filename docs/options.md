@@ -32,7 +32,7 @@ The compiled daemon accepts the following options (also shown by
 | `--user-config PATH` | `~/.config/kde-bluetooth-smartlocker/config.json` | path | User declarative JSON configuration layer edited through the daemon's validated API. |
 | `--nixos-marker PATH` | `/etc/kde-bluetooth-smartlocker/generation` | path | NixOS generation marker; a changed marker clears runtime device overrides. |
 | `--lock-command COMMAND` | `loginctl` | command string | Command used to request a session lock. The lock action invokes the command with `lock-session` and the revalidated active graphical session identifier. |
-| `--lock-when-bluetooth-off` | `off` | flag | Fail-secure opt-in: treat an unavailable adapter as absence even during startup. After a healthy observation, runtime adapter failure uses the normal away duration by default. |
+| `--lock-when-bluetooth-off` | `off` | flag | Fail-secure opt-in: allow locking while the Bluetooth adapter is unavailable. By default, no lock is triggered until the adapter returns. |
 
 Device addresses may be colon-separated, hyphen-separated, or unseparated; the
 legacy BlueZ object path form remains accepted. CLI devices and environment
@@ -120,7 +120,7 @@ the package to system packages when `enable = true`.
 | `startupMode` | `lib.types.enum [ "wait" "immediate" ]` | `"wait"` | Startup policy: wait for first observation or immediate absence countdown. |
 | `adapter` | `lib.types.str` | `""` | Bluetooth adapter identifier such as `hci0`, or empty for automatic selection. |
 | `logLevel` | `lib.types.enum [ "debug" "info" "warning" "critical" ]` | `"warning"` | Structured logging verbosity. |
-| `lockWhenBluetoothOff` | `lib.types.bool` | `false` | Treat an unavailable adapter as absence even during startup (fail-secure opt-in). |
+| `lockWhenBluetoothOff` | `lib.types.bool` | `false` | Allow locking while the Bluetooth adapter is unavailable (fail-secure opt-in). |
 | `deviceOverrides` | `lib.types.attrsOf lib.types.anything` | `{ }` | Per-device declarative settings keyed by address (`enabled`, `bleEnabled`, `connectionEnabled`, `rssiThreshold`, `connectionRssiThreshold`, `rssiHysteresis`, `rssiSamples`). |
 
 `devices` accepts colon/hyphen/unseparated Bluetooth addresses and legacy
