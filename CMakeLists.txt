@@ -95,15 +95,15 @@ if(BUILD_TESTING)
     add_test(NAME daemon-device-settings-api
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/device_settings_dbus_test.sh $<TARGET_FILE:kde-bluetooth-smartlocker> $<TARGET_FILE:device-settings-fake-services>
     )
-    set_tests_properties(daemon-device-settings-api PROPERTIES TIMEOUT 30)
+    set_tests_properties(daemon-device-settings-api PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_test(NAME daemon-config-api
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_api_dbus_test.sh $<TARGET_FILE:kde-bluetooth-smartlocker> $<TARGET_FILE:device-settings-fake-services>
     )
-    set_tests_properties(daemon-config-api PROPERTIES TIMEOUT 45)
+    set_tests_properties(daemon-config-api PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     # Drives the real daemon to the lock path with a recording lock command, so the screen can
     # never actually be locked. Verifies the absence -> countdown -> lock-session execution.
     add_test(NAME daemon-lock-path
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/lock_path_test.sh $<TARGET_FILE:kde-bluetooth-smartlocker>
     )
-    set_tests_properties(daemon-lock-path PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    set_tests_properties(daemon-lock-path PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()

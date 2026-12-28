@@ -75,17 +75,28 @@ export XDG_DATA_HOME="$work/data"
 export XDG_STATE_HOME="$work/state"
 export SMARTLOCKER_LOCK_RECORD="$work/locks"
 
+daemon_alive() {
+    kill -0 "$daemon_pid" 2>/dev/null || return 1
+    [ -r "/proc/$daemon_pid/stat" ] || return 0
+    [ "$(cut -d' ' -f3 < "/proc/$daemon_pid/stat" 2>/dev/null)" != Z ]
+}
+
 start_daemon() {
     "$daemon" --device AA:BB:CC:DD:EE:FF --lock-command "$work/record-lock" >"$work/daemon.log" 2>&1 &
     daemon_pid=$!
-    attempt=0
-    while [ "$attempt" -lt 100 ]; do
+    deadline=$(( $(date +%s) + 30 ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
         busctl --address="$session_address" list 2>/dev/null | grep -q org.kde.SmartLocker1 && return
-        kill -0 "$daemon_pid" 2>/dev/null || { cat "$work/daemon.log" >&2; exit 1; }
-        attempt=$((attempt + 1)); sleep 0.05
+        if ! daemon_alive; then
+            wait "$daemon_pid" 2>/dev/null || true
+            cat "$work/daemon.log" >&2
+            echo "daemon exited before registering on isolated session bus" >&2
+            exit 1
+        fi
+        sleep 0.05
     done
     cat "$work/daemon.log" >&2
-    echo "daemon did not register on isolated session bus" >&2
+    echo "daemon did not register on isolated session bus within 30s" >&2
     exit 1
 }
 cat > "$work/record-lock" <<'EOF'

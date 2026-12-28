@@ -210,10 +210,10 @@ int main(int argc, char* argv[]) {
         fail(QStringLiteral("failed to export /SmartLocker: %1").arg(bus.lastError().message()));
         return 1;
     }
-    daemon.start();
     if (!bus.registerService("org.kde.SmartLocker1")) {
         fail(QStringLiteral("failed to register org.kde.SmartLocker1: %1").arg(bus.lastError().message()));
         return 1;
     }
+    daemon.start();
     return application.exec();
 }
